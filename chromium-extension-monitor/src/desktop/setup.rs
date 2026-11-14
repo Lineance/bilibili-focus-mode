@@ -8,6 +8,7 @@ const ID: u16 = 603;
 const LOGIN: u16 = 604;
 const KIND: u16 = 605;
 const DEFAULT_PROFILE: u16 = 606;
+const ARM: u16 = 607;
 const SAVE: u16 = 620;
 const PICK: u16 = 621;
 const OPEN: u16 = 622;
@@ -49,7 +50,13 @@ pub fn browser_candidates() -> Vec<PathBuf> {
                 .is_some_and(|name| name.eq_ignore_ascii_case("shims"))
             {
                 if let Some(parent) = entry.parent() {
-                    candidates.push(parent.join("apps/googlechrome/current/chrome.exe"));
+                    candidates.push(
+                        parent
+                            .join("apps")
+                            .join("googlechrome")
+                            .join("current")
+                            .join("chrome.exe"),
+                    );
                 }
             }
         }
@@ -101,7 +108,7 @@ fn pick(parent: HWND) -> io::Result<Option<PathBuf>> {
 
 pub fn launch(directory: &Path) -> io::Result<Value> {
     std::fs::create_dir_all(directory)?;
-    let installed = directory.join("bin/bilibili-focus-watchdog.exe");
+    let installed = crate::platform::binary(directory, "bilibili-focus-watchdog.exe");
     let sibling = std::env::current_exe()?
         .parent()
         .ok_or_else(|| io::Error::other("missing distribution directory"))?
@@ -131,7 +138,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
     control(
         main,
         "STATIC",
-        "选择浏览器、独立数据目录和扩展 ID，然后完成连接验证。保存会暂停当前保护。",
+        "选择浏览器、独立数据目录和扩展 ID。保存后立即开始保护，托盘可随时暂停。",
         0,
         18,
         14,
@@ -264,7 +271,26 @@ pub fn run(directory: &Path) -> io::Result<()> {
     unsafe {
         SendMessageW(login, BM_SETCHECK, usize::from(checked), 0);
     }
-    control(main,"STATIC","注意：超时会关闭该数据目录中的整个浏览器实例。推荐使用独立目录；只有勾选默认实例时才监控未带 --user-data-dir 的主 Chrome。打开浏览器扩展页加载插件后，复制 ID 到上方。保护默认关闭，需完成握手后再启用。",0,18,242,710,45,0);
+    let arm = control(
+        main,
+        "BUTTON",
+        "首次连接成功后才武装关闭",
+        ARM,
+        444,
+        212,
+        280,
+        28,
+        BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
+    );
+    unsafe {
+        SendMessageW(
+            arm,
+            BM_SETCHECK,
+            usize::from(existing.as_ref().is_none_or(|c| c.arm_only_after_verified)),
+            0,
+        );
+    }
+    control(main,"STATIC","注意：超时会关闭该数据目录中的整个浏览器实例。推荐独立目录；勾选默认实例才监控未带 --user-data-dir 的主 Chrome。先加载扩展，再把 ID 填到上方。",0,18,242,710,45,0);
     control(
         main,
         "BUTTON",
@@ -293,7 +319,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
         if existing.is_none() && directory.join("config.json").exists() {
             "原配置无法读取。保存时将保留备份并重新配置。"
         } else {
-            "保存后会打开状态窗口，可测试通知、查看诊断并启用保护。"
+            "保存后会打开状态窗口，保护立即生效。"
         },
         630,
         18,
@@ -356,6 +382,8 @@ pub fn run(directory: &Path) -> io::Result<()> {
                     };
                     let allow_default_profile =
                         unsafe { SendMessageW(default_scope, BM_GETCHECK, 0, 0) == 1 };
+                    let arm_only_after_verified =
+                        unsafe { SendMessageW(arm, BM_GETCHECK, 0, 0) == 1 };
                     let target = crate::config::Target {
                         browser_path: path,
                         user_data_dir: profile,
@@ -364,7 +392,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                         registry_browser,
                     };
                     busy = true;
-                    text(feedback, "正在保存登记并启动监控，保护会保持暂停。");
+                    text(feedback, "正在保存登记并启动监控，保护会立即开启。");
                     let directory = directory.to_owned();
                     let done = done.clone();
                     thread::spawn(move || {
@@ -388,6 +416,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                                 }
                             }
                             install::install(&directory, target, autostart)?;
+                            install::set_arm_mode(&directory, arm_only_after_verified)?;
                             install::autostart(&directory, autostart)?;
                             install::start(&directory, false, true)?;
                             daemon::request(&directory, "show")?;
@@ -434,6 +463,7 @@ mod tests {
         let config = crate::config::Config {
             version: 1,
             enabled: false,
+            arm_only_after_verified: true,
             timing: Default::default(),
             target: crate::config::Target {
                 browser_path: browser.clone(),

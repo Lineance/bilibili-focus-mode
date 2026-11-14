@@ -92,9 +92,7 @@ impl Tray {
             (
                 RESUME,
                 "恢复保护",
-                status["enabled"] != true
-                    && status["verified"] == true
-                    && status["state"] != "faulted",
+                status["enabled"] != true && status["state"] != "faulted",
             ),
             (BROWSER, "打开扩展管理页", true),
             (DIAGNOSE, "运行诊断", true),

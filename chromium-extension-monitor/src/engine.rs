@@ -39,19 +39,24 @@ pub struct Engine {
     pub session: Option<String>,
     pub deadline: Option<u64>,
     pub reason: Option<String>,
+    /// Whether a close deadline may arm at all. Configurations that require a
+    /// first handshake start disarmed so a fresh install cannot kill the browser
+    /// the user is still setting up.
+    pub armed: bool,
     timing: Timing,
     enabled: bool,
     last_heartbeat: u64,
     dry_run: bool,
 }
 impl Engine {
-    pub fn new(timing: Timing, enabled: bool, dry_run: bool) -> Self {
+    pub fn new(timing: Timing, enabled: bool, dry_run: bool, armed: bool) -> Self {
         Self {
             state: if enabled { State::Idle } else { State::Paused },
             instance: None,
             session: None,
             deadline: None,
             reason: None,
+            armed,
             timing,
             enabled,
             last_heartbeat: 0,
@@ -65,7 +70,7 @@ impl Engine {
         self.instance = instance;
         self.session = None;
         self.reason = None;
-        self.deadline = if self.enabled && self.instance.is_some() {
+        self.deadline = if self.enabled && self.armed && self.instance.is_some() {
             Some(now + self.timing.startup_ms)
         } else {
             None
@@ -77,6 +82,38 @@ impl Engine {
         } else {
             State::Idle
         };
+    }
+    /// Arming only starts a fresh deadline; disarming cancels any pending close so
+    /// a forgotten installation cannot terminate a browser it never verified.
+    pub fn set_armed(&mut self, armed: bool, now: u64) {
+        if armed == self.armed {
+            return;
+        }
+        self.armed = armed;
+        if !armed {
+            if matches!(
+                self.state,
+                State::AwaitingExtension | State::GracePeriod | State::WouldClose
+            ) {
+                self.state = if self.instance.is_some() {
+                    State::AwaitingExtension
+                } else {
+                    State::Idle
+                };
+                self.deadline = None;
+                self.reason = None;
+            }
+            return;
+        }
+        if self.enabled
+            && self.instance.is_some()
+            && self.session.is_none()
+            && matches!(self.state, State::Idle | State::AwaitingExtension)
+        {
+            self.state = State::AwaitingExtension;
+            self.deadline = Some(now + self.timing.startup_ms);
+            self.reason = None;
+        }
     }
     pub fn set_enabled(&mut self, enabled: bool, now: u64) {
         if enabled == self.enabled {
@@ -94,7 +131,7 @@ impl Engine {
         {
             State::Monitoring
         } else {
-            self.deadline = Some(now + self.timing.startup_ms);
+            self.deadline = self.armed.then(|| now + self.timing.startup_ms);
             State::AwaitingExtension
         };
     }
@@ -155,6 +192,7 @@ impl Engine {
     /// recover it with a fresh heartbeat; stale disconnects never extend it.
     pub fn resumed(&mut self, now: u64) {
         if !self.enabled
+            || !self.armed
             || self.instance.is_none()
             || matches!(self.state, State::Terminating | State::Faulted)
         {
@@ -219,20 +257,51 @@ mod tests {
     fn id(pid: u32) -> InstanceId {
         InstanceId { pid, created: 10 }
     }
+    fn timing() -> Timing {
+        Timing {
+            startup_ms: 1000,
+            heartbeat_timeout_ms: 1000,
+            grace_ms: 500,
+            close_wait_ms: 200,
+            resume_ms: 900,
+        }
+    }
     fn engine(dry: bool) -> Engine {
-        let mut e = Engine::new(
-            Timing {
-                startup_ms: 1000,
-                heartbeat_timeout_ms: 1000,
-                grace_ms: 500,
-                close_wait_ms: 200,
-                resume_ms: 900,
-            },
-            true,
-            dry,
-        );
+        let mut e = Engine::new(timing(), true, dry, true);
         e.observe(Some(id(1)), 0);
         e
+    }
+    #[test]
+    fn a_fresh_installation_never_closes_before_its_first_handshake() {
+        let mut e = Engine::new(timing(), true, false, false);
+        e.observe(Some(id(1)), 0);
+        assert_eq!(e.state, State::AwaitingExtension);
+        assert_eq!(e.deadline, None);
+        assert!(e.tick(999_999).is_empty());
+        e.set_armed(true, 1_000_000);
+        assert!(e.tick(1_000_999).is_empty());
+        assert!(matches!(e.tick(1_001_000)[0], Action::Warning { .. }));
+    }
+    #[test]
+    fn disarming_cancels_a_pending_close_and_never_rearms_the_grace_window() {
+        let mut e = engine(false);
+        e.tick(1000);
+        assert_eq!(e.state, State::GracePeriod);
+        e.set_armed(false, 1100);
+        assert_eq!(e.state, State::AwaitingExtension);
+        assert!(e.tick(999_999).is_empty());
+        e.set_armed(true, 1_000_000);
+        assert!(e.tick(1_000_999).is_empty());
+        assert!(matches!(e.tick(1_001_000)[0], Action::Warning { .. }));
+    }
+    #[test]
+    fn delayed_arming_never_arms_over_a_live_session() {
+        let mut e = Engine::new(timing(), true, false, false);
+        e.observe(Some(id(1)), 0);
+        e.connected(&id(1), "s".into(), 10);
+        e.set_armed(true, 20);
+        assert_eq!(e.state, State::Monitoring);
+        assert_eq!(e.deadline, None);
     }
     #[test]
     fn startup_without_any_host_closes_after_two_distinct_deadlines() {

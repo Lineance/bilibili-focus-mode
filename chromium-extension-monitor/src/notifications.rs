@@ -66,7 +66,10 @@ pub fn shortcut(directory: &Path) -> io::Result<PathBuf> {
     Ok(PathBuf::from(
         std::env::var_os("APPDATA").ok_or_else(|| io::Error::other("APPDATA is unavailable"))?,
     )
-    .join("Microsoft/Windows/Start Menu/Programs")
+    .join("Microsoft")
+    .join("Windows")
+    .join("Start Menu")
+    .join("Programs")
     .join(format!(
         "Bilibili 专注守护-{}.lnk",
         scheme(directory).trim_start_matches("bilibili-focus-monitor-")
@@ -75,10 +78,20 @@ pub fn shortcut(directory: &Path) -> io::Result<PathBuf> {
 fn owner(directory: &Path) -> String {
     platform::normalized(&directory.to_string_lossy())
 }
+/// Shell command strings are compared separator-insensitively so entries written
+/// by older installs (`bin/...`) stay recognised and can be rewritten in place.
+fn same_command(left: &str, right: &str) -> bool {
+    left.trim()
+        .replace('/', "\\")
+        .eq_ignore_ascii_case(&right.trim().replace('/', "\\"))
+}
+fn watchdog(directory: &Path) -> PathBuf {
+    platform::binary(directory, "bilibili-focus-watchdog.exe")
+}
 fn expected_command(directory: &Path) -> String {
     format!(
         "\"{}\" --data-dir \"{}\" --activate \"%1\"",
-        directory.join("bin/bilibili-focus-watchdog.exe").display(),
+        watchdog(directory).display(),
         directory.display()
     )
 }
@@ -99,7 +112,7 @@ pub fn install_identity(directory: &Path) -> io::Result<()> {
     if let Some(parent) = link_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let executable = directory.join("bin/bilibili-focus-watchdog.exe");
+    let executable = watchdog(directory);
     let executable = platform::wide(&executable.to_string_lossy());
     let arguments = platform::wide(&format!(
         "--data-dir \"{}\" --settings",
@@ -147,9 +160,7 @@ pub fn install_identity(directory: &Path) -> io::Result<()> {
     registry::write(
         &identity,
         "IconUri",
-        &directory
-            .join("bin/bilibili-focus-watchdog.exe")
-            .to_string_lossy(),
+        &watchdog(directory).to_string_lossy(),
         VIEW64,
     )?;
     registry::write(&protocol, "DataDirectory", &owner(directory), VIEW64)?;
@@ -173,6 +184,27 @@ pub fn install_identity(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Rewrites an owned protocol command that was stored with legacy `bin/`
+/// separators. Toast buttons hand this exact string to the shell, so a mixed path
+/// cannot be executed.
+pub fn repair_protocol(directory: &Path) -> io::Result<bool> {
+    if registry::read(&protocol_key(directory), "DataDirectory", VIEW64)?.as_deref()
+        != Some(&owner(directory))
+    {
+        return Ok(false);
+    }
+    let key = format!(r"{}\shell\open\command", protocol_key(directory));
+    let Some(value) = registry::read(&key, "", VIEW64)? else {
+        return Ok(false);
+    };
+    let expected = expected_command(directory);
+    if value == expected || !same_command(&value, &expected) {
+        return Ok(false);
+    }
+    registry::write(&key, "", &expected, VIEW64)?;
+    Ok(true)
+}
+
 pub fn identity_ready(directory: &Path) -> bool {
     registry::read(&identity_key(directory), "DataDirectory", VIEW64)
         .ok()
@@ -186,8 +218,7 @@ pub fn identity_ready(directory: &Path) -> bool {
         )
         .ok()
         .flatten()
-        .as_deref()
-            == Some(&expected_command(directory))
+        .is_some_and(|value| same_command(&value, &expected_command(directory)))
         && shortcut(directory).is_ok_and(|path| path.is_file())
 }
 pub fn remove_identity(directory: &Path) -> io::Result<()> {

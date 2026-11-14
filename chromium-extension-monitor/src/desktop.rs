@@ -371,6 +371,7 @@ pub fn describe(status: &Value) -> String {
         "paused" => "保护已暂停",
         "monitoring" => "保护运行中",
         "idle" => "等待登记的浏览器启动",
+        "awaitingExtension" if status["armed"] != true => "等待专注扩展首次连接",
         "awaitingExtension" => "等待专注扩展连接",
         "gracePeriod" => "扩展已失联，正在等待恢复",
         "closing" | "terminating" => "正在关闭登记的浏览器",
@@ -630,7 +631,12 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
                 .as_str()
                 .map(|r| format!("\n{}", friendly_error(r)))
                 .unwrap_or_default();
-            text(details, &format!("{target}{reason}"));
+            let arming = if current["enabled"] == true && current["armed"] != true {
+                "\n尚未武装：本安装完成一次扩展连接后才会关闭浏览器。"
+            } else {
+                ""
+            };
+            text(details, &format!("{target}{reason}{arming}"));
             last_view = view;
         }
         let warning = matches!(
@@ -705,7 +711,7 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
                                 }
                                 RESUME => {
                                     install::set_enabled(&directory, true)?;
-                                    Ok("恢复请求已保存，请查看实际保护状态。".into())
+                                    Ok("保护已开启。".into())
                                 }
                                 LOGS => {
                                     open_logs(&directory)?;

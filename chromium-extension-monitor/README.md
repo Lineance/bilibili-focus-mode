@@ -9,9 +9,18 @@
 1. 下载并解压 Windows ZIP，保留同一目录中的三个程序。另行加载本仓库的扩展发行包，取得 32 位扩展 ID。
 2. 双击 **`bilibili-focus-watchdog.exe`**。发行目录中的程序会打开配置引导；已安装的开始菜单入口会打开运行状态。
 3. 选择 Chrome/Chromium 程序与类型，填写独立数据目录、扩展 ID，决定是否登录启动。可以先通过“打开浏览器扩展页”加载扩展。
-4. 点击“保存并启动”。这一步只安装并启动监控，**保护保持暂停**。
-5. 在扩展配置中开启“与本地监控程序的通信”，点击保存。
-6. 在本地状态窗口测试通知并运行诊断，确认连接后点击“恢复保护”。
+4. 点击“保存并启动”。监控开始运行，**保护同时处于开启状态**，无需再单独启用。
+5. 在扩展配置中开启“与本地监控程序的通信”，点击保存，完成第一次握手。
+6. 首次握手成功后，关闭条件才被“武装”：之后扩展缺失、停用、卸载或心跳中断都会按倒计时处理。
+
+先确认扩展可用再武装是默认策略（`armOnlyAfterVerified`），避免新装在用户还需要浏览器去加载扩展时就把浏览器关掉。需要“装完就生效、第一次连不上也关”的严格模式：
+
+```powershell
+.\monitor.exe arm-mode immediate   # 立即武装
+.\monitor.exe arm-mode verified    # 恢复默认：首次握手成功后武装
+```
+
+界面上的同名勾选项位于配置引导的“首次连接成功后才武装关闭”。
 
 开始菜单入口名为“Bilibili 专注守护”。日常操作使用托盘：双击打开状态，右键查看状态、暂停/恢复、诊断、测试通知、日志、重新配置和停止退出。关闭状态窗口会隐藏到托盘，不会暂停保护。
 
@@ -27,12 +36,23 @@
 
 **扩展通信开关与本地保护开关不同。** 保护已启用时，关闭通信并保存也会触发失联处置。先从托盘暂停保护，再关闭通信。
 
+### 登录启动
+
+登录启动写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，值为 `"<安装目录>\bin\bilibili-focus-watchdog.exe" --background`。Windows 的登录启动器会拒绝路径中混用 `/` 的命令行，旧版本写入的 `bin/...` 形式从来不会被执行；任一本地入口运行时会自动改写为正确形式。若怀疑登录启动有问题，检查：
+
+```powershell
+Get-WinEvent -LogName 'Microsoft-Windows-Shell-Core/Operational' -MaxEvents 200 |
+  Where-Object { $_.Id -in 9707,9708 } | Select-Object TimeCreated,Id,Message
+```
+
+命令已执行时事件 9708 会给出真实 PID；`PID 0` 表示该命令行没有被执行。
+
 ## 配置、修复、升级和卸载
 
 - 托盘或状态窗口的“重新配置”打开引导；保存前不会停止当前监控。
 - 配置无法读取时显示修复提示，保存会留下 `config-backup-*.json` 再重建。
 - 更新时退出旧监控、解压新发行包，再双击新目录中的 `bilibili-focus-watchdog.exe` 保存配置。引导会停止旧实例、等待它退出、替换文件并启动安装后的版本。
-- 安装保留已有时限与适用的验证记录，仍将保护暂停；恢复保护由用户明确操作。
+- 安装保留已有时限、武装模式和适用的验证记录；新安装默认开启保护，并按 `armOnlyAfterVerified` 决定何时武装关闭。
 - 本地诊断给出可操作的原因，并可打开 `diagnostics.json` 和日志目录查看细节。
 - 卸载移除本安装拥有的 Native Messaging、自启、系统通知身份、协议入口和开始菜单快捷方式；保留已禁用配置、日志和二进制，不安排延迟自删除。确认进程退出后可自行删除目录。
 
@@ -60,7 +80,8 @@ cargo build --release --manifest-path chromium-extension-monitor/Cargo.toml
 .\monitor.exe ui           # 打开状态窗口，无配置时进入引导
 .\monitor.exe start        # 后台运行，显示托盘
 .\monitor.exe disable      # 暂停保护，保持通信
-.\monitor.exe enable       # 启用已完成握手验证的目标
+.\monitor.exe enable       # 开启保护（不再要求预先握手）
+.\monitor.exe arm-mode verified|immediate   # 首次握手后武装 / 立即武装
 .\monitor.exe status
 .\monitor.exe doctor
 .\monitor.exe notify-test  # 提交通知并人工确认显示
@@ -77,12 +98,11 @@ cargo build --release --manifest-path chromium-extension-monitor/Cargo.toml
 ```powershell
 .\monitor.exe install --browser "C:\path\chrome.exe" --user-data-dir "D:\FocusBrowser" --extension-id "abcdefghijklmnopabcdefghijklmnop" --autostart
 .\monitor.exe start
-# 在扩展中开启通信并保存后
+# 在扩展中开启通信并保存后，第一次握手会记录到 verified.json
 .\monitor.exe doctor
-.\monitor.exe enable
 ```
 
-首次未完成握手会拒绝 `enable`。移动扩展目录可能改变开发版 ID，需要重新登记。
+`install` 后保护即为开启状态；`enable`、`disable` 只切换保护开关，不再以握手作为前置条件。
 
 自定义安装目录使用全局 `--data-dir`：
 
@@ -102,6 +122,9 @@ Host/Watchdog 根据安装后的 `bin/` 父目录定位配置，开发测试支�
 | 失联恢复时间 | 5 秒 |
 | 正常关闭等待 | 3 秒 |
 | 唤醒恢复窗口 | 30 秒 |
+| 武装时机 | 首次握手成功后 |
+
+`armOnlyAfterVerified` 为 `true` 时，未完成过握手的安装只会记录“等待专注扩展首次连接”，不会进入倒计时、也不会关闭浏览器；握手成功后自动武装，之后的失联照常处置。改为 `immediate` 后该保护期取消。
 
 明确断连后约 5 秒请求关闭；无心跳则先等心跳超时；强制终止还需等正常关闭期限。不能把所有场景描述为“5 秒内强杀”。截止时间使用 Windows 活跃时间，墙上时间仅用于日志。
 
@@ -115,7 +138,7 @@ Host/Watchdog 根据安装后的 `bin/` 父目录定位配置，开发测试支�
 
 ## 日志与状态
 
-- `config.json`：目标与时限。
+- `config.json`：目标、时限、保护开关与武装模式。
 - `verified.json`：与目标绑定的握手验证。
 - `status.json`：最近状态；CLI 优先通过活跃管道查询，离线明确标记。
 - `desktop-status.json` / `tray-status.json`：桌面和通知接口结果，不声称已人工确认可见。

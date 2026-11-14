@@ -202,6 +202,13 @@ pub fn identity(pid: u32) -> io::Result<Value> {
     )
 }
 
+/// Executables live in `<install>/bin`. Building the path component by component
+/// keeps separators as `\` on every Windows install path; logon startup and the
+/// shell command interpreter reject command lines that mix `/` into the path.
+pub fn binary(directory: &std::path::Path, name: &str) -> std::path::PathBuf {
+    directory.join("bin").join(name)
+}
+
 pub fn plain_path(path: &std::path::Path) -> std::path::PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {

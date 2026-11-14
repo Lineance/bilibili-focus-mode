@@ -32,10 +32,17 @@ fn main() {
         let distribution =
             chromium_extension_monitor::platform::normalized(&executable.to_string_lossy())
                 != chromium_extension_monitor::platform::normalized(
-                    &directory
-                        .join("bin/bilibili-focus-watchdog.exe")
-                        .to_string_lossy(),
+                    &chromium_extension_monitor::platform::binary(
+                        &directory,
+                        "bilibili-focus-watchdog.exe",
+                    )
+                    .to_string_lossy(),
                 );
+        // A logon startup entry written by an older release contains `bin/`
+        // separators that Windows refuses to execute. Rewriting happens on any
+        // local entry point and never blocks startup.
+        let _ = install::repair_autostart(&directory);
+        let _ = notifications::repair_protocol(&directory);
         if args.setup
             || (!args.background
                 && !args.no_notify

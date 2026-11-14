@@ -19,14 +19,30 @@ def call(args,ok=True,binary=cli,directory=data):
     return json.loads(r.stdout) if r.returncode==0 else r
 args=['install','--browser',str(browser),'--user-data-dir',str(profile),'--extension-id','abcdefghijklmnopabcdefghijklmnop']
 try:
-    result=call(args); assert result['enabled'] is False
+    result=call(args); assert result['enabled'] is True
     assert reg(winreg.KEY_WOW64_64KEY)==str(data/'com.bilibili.focus.monitor.json')
     assert all((data/'bin'/name).exists() for name in ['monitor.exe','bilibili-focus-host.exe','bilibili-focus-watchdog.exe'])
     print('PASS Unicode install and readback',flush=True)
-    state=call(['start','--no-notify']); assert state['state']=='paused'
-    assert 'handshake' in call(['enable'],False).stderr
-    print('PASS independent startup and enable gate',flush=True)
-    call(['autostart','on']); call(['autostart','off'])
+    state=call(['start','--no-notify']); assert state['enabled'] is True and state['armed'] is False
+    assert state['state'] in ('idle','awaitingExtension'),state
+    assert call(['enable'])['enabled'] is True
+    assert call(['disable'])['enabled'] is False and call(['enable'])['enabled'] is True
+    assert call(['arm-mode','immediate'])['armOnlyAfterVerified'] is False
+    assert call(['arm-mode','verified'])['armOnlyAfterVerified'] is True
+    print('PASS startup without a handshake gate and arm-mode switching',flush=True)
+    call(['autostart','on'])
+    run_key=r'Software\Microsoft\Windows\CurrentVersion\Run'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,run_key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY) as key:
+        values=[winreg.EnumValue(key,i) for i in range(winreg.QueryInfoKey(key)[1])]
+    startup=[value for value in values if str(data).lower() in value[1].lower()]
+    assert len(startup)==1,startup
+    assert 'bin/bilibili' not in startup[0][1].lower(),startup[0][1]
+    assert r'\bin\bilibili-focus-watchdog.exe'.lower() in startup[0][1].lower(),startup[0][1]
+    print('PASS logon startup command uses native separators',flush=True)
+    call(['autostart','off'])
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,run_key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY) as key:
+        values=[winreg.EnumValue(key,i) for i in range(winreg.QueryInfoKey(key)[1])]
+    assert not [value for value in values if str(data).lower() in value[1].lower()]
     doctor=call(['doctor'],False); assert any(c['name']=='nativeHandshake' and not c['ok'] for c in json.loads(doctor.stdout)['checks'])
     call(['uninstall']); assert reg(winreg.KEY_WOW64_64KEY) is None
     assert json.loads((data/'config.json').read_text())['enabled'] is False
@@ -41,7 +57,7 @@ try:
     call(args,False,directory=root/'conflict')
     assert reg(winreg.KEY_WOW64_32KEY)==sentinel and reg(winreg.KEY_WOW64_64KEY) in [None,sentinel]
     print('PASS registry view conflict is preserved',flush=True)
-    (root/'result.json').write_text(json.dumps({'passed':True,'install':True,'startup':True,'autostart':True,'doctor':True,'enableGate':True,'rollback':True,'viewConflict':True}),encoding='utf-8')
+    (root/'result.json').write_text(json.dumps({'passed':True,'install':True,'startup':True,'autostart':True,'doctor':True,'enabledByDefault':True,'unarmedBeforeHandshake':True,'armMode':True,'rollback':True,'viewConflict':True}),encoding='utf-8')
     print(root,flush=True)
 finally:
     if (data/'config.json').exists(): subprocess.run([str(cli),'--data-dir',str(data),'uninstall'],capture_output=True,timeout=12)

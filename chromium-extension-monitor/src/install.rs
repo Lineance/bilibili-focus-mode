@@ -34,20 +34,30 @@ fn manifest_path(directory: &Path) -> PathBuf {
 fn startup_name(directory: &Path) -> String {
     storage::pipe_name(directory).replace(r"\\.\pipe\", "")
 }
+fn watchdog(directory: &Path) -> PathBuf {
+    platform::binary(directory, "bilibili-focus-watchdog.exe")
+}
+/// Startup entries are matched case-insensitively and separator-insensitively so
+/// that values written by older installs (`bin/...`) are still recognised as ours.
+fn comparable(command: &str) -> String {
+    command.trim().replace('/', "\\").to_lowercase()
+}
 fn startup_command(directory: &Path) -> String {
-    format!(
-        "\"{}\" --background",
-        directory.join("bin/bilibili-focus-watchdog.exe").display()
-    )
+    format!("\"{}\" --background", watchdog(directory).display())
+}
+
+fn legacy_startup_command(directory: &Path) -> String {
+    format!("\"{}\"", watchdog(directory).display())
 }
 
 fn owned_startup(directory: &Path, value: &str) -> bool {
-    value == startup_command(directory)
-        || value
-            == format!(
-                "\"{}\"",
-                directory.join("bin/bilibili-focus-watchdog.exe").display()
-            )
+    let value = comparable(value);
+    [
+        startup_command(directory),
+        legacy_startup_command(directory),
+    ]
+    .iter()
+    .any(|candidate| comparable(candidate) == value)
 }
 pub fn autostart_enabled(directory: &Path) -> io::Result<bool> {
     Ok(registry::read(RUN_KEY, &startup_name(directory), VIEW64)?
@@ -55,7 +65,7 @@ pub fn autostart_enabled(directory: &Path) -> io::Result<bool> {
 }
 pub fn autostart(directory: &Path, enabled: bool) -> io::Result<()> {
     if enabled {
-        let executable = directory.join("bin/bilibili-focus-watchdog.exe");
+        let executable = watchdog(directory);
         if !executable.is_file() {
             return Err(io::Error::other(
                 "install the watchdog before enabling login startup",
@@ -80,8 +90,23 @@ pub fn autostart(directory: &Path, enabled: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Installs disabled. Existing registrations owned by another directory or view
-/// are never overwritten. Rollback covers files and the registry default value.
+/// Older releases stored the logon command with `bin/` separators. Windows' logon
+/// startup runner refuses those command lines, so an owned value is rewritten in
+/// place as soon as any local entry point runs.
+pub fn repair_autostart(directory: &Path) -> io::Result<bool> {
+    let Some(value) = registry::read(RUN_KEY, &startup_name(directory), VIEW64)? else {
+        return Ok(false);
+    };
+    if !owned_startup(directory, &value) || value == startup_command(directory) {
+        return Ok(false);
+    }
+    autostart(directory, true)?;
+    Ok(true)
+}
+
+/// Installs with protection enabled. Existing registrations owned by another
+/// directory or view are never overwritten. Rollback covers files and the registry
+/// default value.
 pub fn install(directory: &Path, mut target: Target, login_start: bool) -> io::Result<Value> {
     if !crate::config::valid_extension_id(&target.extension_id) {
         return Err(io::Error::other(
@@ -102,7 +127,12 @@ pub fn install(directory: &Path, mut target: Target, login_start: bool) -> io::R
     let config = Config {
         version: 1,
         target,
-        enabled: false,
+        // Protection is on from the moment the guard exists; only the close
+        // deadline waits for a first handshake (see armOnlyAfterVerified).
+        enabled: existing.as_ref().is_none_or(|config| config.enabled),
+        arm_only_after_verified: existing
+            .as_ref()
+            .is_none_or(|config| config.arm_only_after_verified),
         timing: existing
             .as_ref()
             .map(|config| config.timing.clone())
@@ -241,7 +271,7 @@ pub fn install(directory: &Path, mut target: Target, login_start: bool) -> io::R
         )));
     }
     Ok(
-        json!({"installed":true,"enabled":false,"dataDir":directory,"autostart":registry::read(RUN_KEY,&startup_name(directory),VIEW64)?.as_deref()==Some(&startup_command(directory)),"next":"start watchdog, enable extension communication, run doctor, then enable protection"}),
+        json!({"installed":true,"enabled":config.enabled,"dataDir":directory,"autostart":registry::read(RUN_KEY,&startup_name(directory),VIEW64)?.as_deref()==Some(&startup_command(directory)),"next":if config.enabled{"load the extension to complete the first handshake; protection closes the browser only after that handshake"}else{"start watchdog, then enable protection"}}),
     )
 }
 
@@ -250,7 +280,7 @@ pub fn start(directory: &Path, dry_run: bool, notify: bool) -> io::Result<Value>
         return Ok(status);
     }
     storage::read_config(directory)?;
-    let binary = directory.join("bin/bilibili-focus-watchdog.exe");
+    let binary = watchdog(directory);
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -290,26 +320,22 @@ pub fn start(directory: &Path, dry_run: bool, notify: bool) -> io::Result<Value>
     ))
 }
 
-fn protection_ready(status: &Value) -> bool {
-    status["watchdogRunning"] == true
-        && status["verified"] == true
-        && status["extensionConnected"] == true
-        && status["state"] != "faulted"
-}
-
+/// Protection no longer requires a prior handshake; `armed` in the status payload
+/// reports whether the close deadline is currently allowed to arm.
 pub fn set_enabled(directory: &Path, enabled: bool) -> io::Result<Value> {
     let mut config = storage::read_config(directory)?;
-    if enabled {
-        let status = daemon::request(directory, "status")?;
-        if !protection_ready(&status) {
-            return Err(io::Error::other(
-                "complete a live native handshake and resolve doctor errors before enabling protection",
-            ));
-        }
-    }
     config.enabled = enabled;
     storage::write_json(&directory.join("config.json"), &config)?;
     Ok(json!({"enabled":enabled}))
+}
+
+/// `true` keeps the close deadline disarmed until this installation has
+/// completed one live handshake. `false` arms it immediately.
+pub fn set_arm_mode(directory: &Path, arm_only_after_verified: bool) -> io::Result<Value> {
+    let mut config = storage::read_config(directory)?;
+    config.arm_only_after_verified = arm_only_after_verified;
+    storage::write_json(&directory.join("config.json"), &config)?;
+    Ok(json!({"armOnlyAfterVerified":arm_only_after_verified}))
 }
 
 pub fn stop(directory: &Path) -> io::Result<Value> {
@@ -404,7 +430,7 @@ pub fn status(directory: &Path) -> Value {
 
 pub fn diagnostic_summary(report: &Value) -> String {
     if report["ok"] == true {
-        return "连接、登记与路径检查通过。可以在状态窗口启用保护。".into();
+        return "连接、登记与路径检查通过。保护已开启。".into();
     }
     let mut messages = vec![];
     if let Some(checks) = report["checks"].as_array() {
@@ -471,20 +497,20 @@ pub fn doctor(directory: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
-    fn protection_requires_a_live_verified_extension() {
-        let mut status = json!({
-            "watchdogRunning": true,
-            "verified": true,
-            "extensionConnected": false,
-            "state": "paused"
-        });
-        assert!(!protection_ready(&status));
-        status["extensionConnected"] = true.into();
-        assert!(protection_ready(&status));
-        status["state"] = "faulted".into();
-        assert!(!protection_ready(&status));
+    fn legacy_startup_values_are_recognised_and_compared_without_separators() {
+        let directory = Path::new(r"C:\Users\Jerry\AppData\Local\BilibiliFocusMonitor");
+        let legacy = r#""C:\Users\Jerry\AppData\Local\BilibiliFocusMonitor\bin/bilibili-focus-watchdog.exe" --background"#;
+        assert!(owned_startup(directory, legacy));
+        assert!(owned_startup(
+            directory,
+            &startup_command(directory).to_uppercase()
+        ));
+        assert!(!owned_startup(
+            directory,
+            r#""C:\Other\bin\bilibili-focus-watchdog.exe" --background"#
+        ));
+        assert!(startup_command(directory).contains(r"\bin\bilibili-focus-watchdog.exe"));
     }
 }

@@ -49,8 +49,17 @@ pub struct Config {
     pub target: Target,
     #[serde(default)]
     pub enabled: bool,
+    /// Keep the close deadline disarmed until this installation completed one
+    /// live handshake. Protects a fresh install from killing the browser the user
+    /// still needs in order to load the extension.
+    #[serde(default = "arm_only_after_verified")]
+    pub arm_only_after_verified: bool,
     #[serde(default)]
     pub timing: Timing,
+}
+
+fn arm_only_after_verified() -> bool {
+    true
 }
 
 pub fn valid_extension_id(value: &str) -> bool {
@@ -98,6 +107,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn extension_ids_are_exact_not_name_matches() {
         assert!(valid_extension_id("abcdefghijklmnopabcdefghijklmnop"));
@@ -115,6 +125,7 @@ mod tests {
         let mut config = Config {
             version: 1,
             enabled: false,
+            arm_only_after_verified: true,
             target: Target {
                 browser_path: std::env::current_exe().unwrap(),
                 user_data_dir: std::env::temp_dir(),
@@ -128,6 +139,18 @@ mod tests {
         assert!(config.validate().is_err());
         config.timing.heartbeat_timeout_ms = 30000;
         assert!(config.validate().is_ok());
+    }
+    #[test]
+    fn arm_mode_defaults_to_the_first_handshake_but_can_be_overridden() {
+        let target = json!({"browserPath":r"C:\b\chrome.exe","userDataDir":r"C:\profile","extensionId":"abcdefghijklmnopabcdefghijklmnop"});
+        let legacy: Config = serde_json::from_value(json!({"version":1,"target":target})).unwrap();
+        assert!(!legacy.enabled);
+        assert!(legacy.arm_only_after_verified);
+        let immediate: Config = serde_json::from_value(
+            json!({"version":1,"target":legacy.target.clone(),"armOnlyAfterVerified":false}),
+        )
+        .unwrap();
+        assert!(!immediate.arm_only_after_verified);
     }
     #[test]
     fn rejects_unknown_or_unimplemented_configuration_fields() {

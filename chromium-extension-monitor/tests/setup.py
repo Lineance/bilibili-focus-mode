@@ -1,4 +1,4 @@
-"""Windows first-run and repair UI test; never enables protection."""
+"""Windows first-run and repair UI test; protection stays enabled but unarmed without a handshake."""
 from pathlib import Path
 import ctypes,json,os,subprocess,sys,tempfile,time
 native=Path(__file__).resolve().parents[1];root=Path(tempfile.mkdtemp(prefix='setup-',dir=native/'artifacts'));data=root/'native';profile=root/'browser'
@@ -54,24 +54,25 @@ try:
  wait(lambda:'32' in read(user.GetDlgItem(setup,630)),'invalid ID is actionable');assert not (data/'config.json').exists()
  fill(setup);user.PostMessageW(setup,0x111,620,0)
  wait(lambda:child.poll() is not None,'wizard hands off to installed watchdog',25);assert child.returncode==0
- status=command(['status']);assert status['watchdogRunning'] and status['enabled'] is False
+ status=command(['status']);assert status['watchdogRunning'] and status['enabled'] is True and status['armed'] is False
  main=wait(lambda:window(status['watchdogPid'],'Bilibili 专注守护'),'installed status window')
  user.PostMessageW(main,0x111,103,0);wait(lambda:'扩展尚未连接' in read(user.GetDlgItem(main,150)),'human readable diagnosis')
  print('PASS first-run validation, GUI installation and actionable diagnosis',flush=True)
+ print('PASS a fresh install stays unarmed until the first handshake',flush=True)
  command(['timing','--grace-ms','12345']);command(['stop'])
  child=subprocess.Popen([str(gui),'--data-dir',str(data)]);processes.append(child)
  setup=wait(lambda:window(child.pid,'Bilibili 专注守护 · 配置'),'distribution upgrade opens setup')
  wait(lambda:user.GetDlgItem(setup,630),'upgrade controls');fill(setup);user.SendMessageW(setup,0x111,620,0)
  wait(lambda:child.poll() is not None,'upgrade handoff',25);assert child.returncode==0
  assert json.loads((data/'config.json').read_text())['timing']['graceMs']==12345
- print('PASS GUI upgrade preserves custom timing and stays disabled',flush=True)
+ print('PASS GUI upgrade preserves custom timing and stays enabled',flush=True)
  (data/'config.json').write_text('{invalid configuration')
  child=subprocess.Popen([str(gui),'--data-dir',str(data),'--setup']);processes.append(child)
  setup=wait(lambda:window(child.pid,'Bilibili 专注守护 · 配置'),'repair UI');wait(lambda:user.GetDlgItem(setup,630),'repair controls');fill(setup);user.PostMessageW(setup,0x111,620,0)
  wait(lambda:child.poll() is not None,'repair installs valid config',25);assert child.returncode==0
- assert list(data.glob('config-backup-*.json')) and json.loads((data/'config.json').read_text())['enabled'] is False
+ assert list(data.glob('config-backup-*.json')) and json.loads((data/'config.json').read_text())['enabled'] is True
  command(['uninstall'])
- result={'passed':True,'firstRun':True,'validation':True,'humanDiagnosis':True,'preservedTiming':True,'corruptConfigBackup':True,'disabledByDefault':True,'cleanup':True}
+ result={'passed':True,'firstRun':True,'validation':True,'humanDiagnosis':True,'preservedTiming':True,'corruptConfigBackup':True,'enabledByDefault':True,'unarmedBeforeHandshake':True,'cleanup':True}
  (root/'result.json').write_text(json.dumps(result));print(json.dumps(result),root,flush=True)
 finally:
  if (data/'config.json').exists():subprocess.run([str(cli),'--data-dir',str(data),'uninstall'],capture_output=True,timeout=15)

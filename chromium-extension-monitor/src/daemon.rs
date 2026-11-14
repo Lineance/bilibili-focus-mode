@@ -170,7 +170,13 @@ fn snapshot(engine: &Engine, config: &Config, dry_run: bool, now: u64, verified:
         "state":engine.state,"enabled":config.enabled,"dryRun":dry_run,"targetPid":engine.instance.as_ref().map(|id|id.pid),
         "extensionConnected":engine.session.is_some() && engine.heartbeat_age(now)<config.timing.heartbeat_timeout_ms,
         "extensionId":config.target.extension_id,"remainingMs":engine.deadline.map(|end|end.saturating_sub(now)),
-        "reason":engine.reason,"verified":verified,"updatedAt":storage::timestamp()})
+        "armed":engine.armed,"reason":engine.reason,"verified":verified,"updatedAt":storage::timestamp()})
+}
+
+/// A configuration that requires a first handshake stays disarmed until this exact
+/// target completed one, so activation does not depend on a manual enable step.
+fn armed_for(config: &Config, verified: Option<&Target>) -> bool {
+    !config.arm_only_after_verified || verified == Some(&config.target)
 }
 
 fn discover(target: &Target) -> io::Result<Option<InstanceId>> {
@@ -233,7 +239,15 @@ pub fn run_options(
     assert!(lock.is_held());
     let mut config = storage::read_config(directory)?;
     let config_shared = Arc::new(Mutex::new(config.clone()));
-    let mut engine = Engine::new(config.timing.clone(), config.enabled, dry_run);
+    let mut verified_target = storage::read_json::<Value>(&directory.join("verified.json"))
+        .ok()
+        .and_then(|v| serde_json::from_value::<Target>(v["target"].clone()).ok());
+    let mut engine = Engine::new(
+        config.timing.clone(),
+        config.enabled,
+        dry_run,
+        armed_for(&config, verified_target.as_ref()),
+    );
     let status = Arc::new(Mutex::new(Value::Null));
     let stop = Arc::new(AtomicBool::new(false));
     let show = Arc::new(AtomicBool::new(show_window));
@@ -290,9 +304,6 @@ pub fn run_options(
     let mut last_scan = 0;
     let mut last_write = 0;
     let mut previous = Value::Null;
-    let mut verified_target = storage::read_json::<Value>(&directory.join("verified.json"))
-        .ok()
-        .and_then(|v| serde_json::from_value::<Target>(v["target"].clone()).ok());
     while !stop.load(Ordering::SeqCst) {
         let now = windows_runtime::active_time()?;
         let uptime = windows_runtime::uptime();
@@ -311,13 +322,15 @@ pub fn run_options(
                             .reason
                             .as_deref()
                             .is_some_and(|reason| reason.starts_with("configuration error:"));
+                    let armed = armed_for(&next, verified_target.as_ref());
                     if configuration_recovered
                         || next.target != config.target
                         || next.timing != config.timing
                     {
-                        engine = Engine::new(next.timing.clone(), next.enabled, dry_run);
+                        engine = Engine::new(next.timing.clone(), next.enabled, dry_run, armed);
                     } else {
                         engine.set_enabled(next.enabled, now);
+                        engine.set_armed(armed, now);
                     }
                     config = next;
                     *config_shared
@@ -334,7 +347,12 @@ pub fn run_options(
                             .as_deref()
                             .is_some_and(|reason| reason.starts_with("discovery error:"))
                     {
-                        engine = Engine::new(config.timing.clone(), config.enabled, dry_run);
+                        engine = Engine::new(
+                            config.timing.clone(),
+                            config.enabled,
+                            dry_run,
+                            armed_for(&config, verified_target.as_ref()),
+                        );
                     }
                     engine.observe(instance, now);
                 }
@@ -361,6 +379,10 @@ pub fn run_options(
                                         &json!({"target":config.target,"verifiedAt":storage::timestamp()}),
                                     )?;
                                     verified_target = Some(config.target.clone());
+                                    engine.set_armed(
+                                        armed_for(&config, verified_target.as_ref()),
+                                        now,
+                                    );
                                     log.record(json!({"event":"connected","sessionId":request.session,"target":request.instance}))?;
                                     Ok(Message::new(
                                         "ready",

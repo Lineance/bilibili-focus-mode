@@ -12,7 +12,7 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Register the host and copy the three distribution executables. Protection starts disabled.
+    /// Register the host and copy the three distribution executables. Protection starts enabled.
     Install {
         #[arg(long)]
         browser: PathBuf,
@@ -48,6 +48,11 @@ enum Command {
     },
     Enable,
     Disable,
+    /// Choose whether the close deadline waits for this installation's first handshake.
+    ArmMode {
+        #[arg(value_parser=["verified","immediate"])]
+        mode: String,
+    },
     Status,
     Doctor,
     Stop,
@@ -114,6 +119,7 @@ fn main() {
             }
             Command::Enable => install::set_enabled(&directory, true)?,
             Command::Disable => install::set_enabled(&directory, false)?,
+            Command::ArmMode { mode } => install::set_arm_mode(&directory, mode != "immediate")?,
             Command::Status => install::status(&directory),
             Command::Doctor => {
                 let value = install::doctor(&directory);
