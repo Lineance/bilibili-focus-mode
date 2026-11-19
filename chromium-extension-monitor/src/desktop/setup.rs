@@ -9,6 +9,7 @@ const LOGIN: u16 = 604;
 const KIND: u16 = 605;
 const DEFAULT_PROFILE: u16 = 606;
 const ARM: u16 = 607;
+const STRICT: u16 = 608;
 const SAVE: u16 = 620;
 const PICK: u16 = 621;
 const OPEN: u16 = 622;
@@ -290,14 +291,33 @@ pub fn run(directory: &Path) -> io::Result<()> {
             0,
         );
     }
-    control(main,"STATIC","注意：超时会关闭该数据目录中的整个浏览器实例。推荐独立目录；勾选默认实例才监控未带 --user-data-dir 的主 Chrome。先加载扩展，再把 ID 填到上方。",0,18,242,710,45,0);
+    let strict = control(
+        main,
+        "BUTTON",
+        "严格模式：仅能编辑配置文件切换保护",
+        STRICT,
+        132,
+        292,
+        420,
+        28,
+        BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
+    );
+    unsafe {
+        SendMessageW(
+            strict,
+            BM_SETCHECK,
+            usize::from(existing.as_ref().is_some_and(|c| c.strict_mode)),
+            0,
+        );
+    }
+    control(main,"STATIC","注意：超时会关闭该数据目录中的整个浏览器实例。推荐独立目录；勾选默认实例才监控未带 --user-data-dir 的主 Chrome。先加载扩展，再把 ID 填到上方。严格模式下状态窗口、托盘与通知都不能更改保护开关，只能直接编辑 config.json。",0,18,242,710,45,0);
     control(
         main,
         "BUTTON",
         "保存并启动",
         SAVE,
         132,
-        308,
+        330,
         150,
         34,
         WS_TABSTOP,
@@ -308,7 +328,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
         "打开浏览器扩展页",
         OPEN,
         300,
-        308,
+        330,
         220,
         34,
         WS_TABSTOP,
@@ -384,6 +404,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                         unsafe { SendMessageW(default_scope, BM_GETCHECK, 0, 0) == 1 };
                     let arm_only_after_verified =
                         unsafe { SendMessageW(arm, BM_GETCHECK, 0, 0) == 1 };
+                    let strict_mode = unsafe { SendMessageW(strict, BM_GETCHECK, 0, 0) == 1 };
                     let target = crate::config::Target {
                         browser_path: path,
                         user_data_dir: profile,
@@ -417,6 +438,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                             }
                             install::install(&directory, target, autostart)?;
                             install::set_arm_mode(&directory, arm_only_after_verified)?;
+                            install::set_strict_mode(&directory, strict_mode)?;
                             install::autostart(&directory, autostart)?;
                             install::start(&directory, false, true)?;
                             daemon::request(&directory, "show")?;
@@ -464,6 +486,7 @@ mod tests {
             version: 1,
             enabled: false,
             arm_only_after_verified: true,
+            strict_mode: false,
             timing: Default::default(),
             target: crate::config::Target {
                 browser_path: browser.clone(),

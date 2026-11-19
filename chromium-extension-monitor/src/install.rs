@@ -133,6 +133,7 @@ pub fn install(directory: &Path, mut target: Target, login_start: bool) -> io::R
         arm_only_after_verified: existing
             .as_ref()
             .is_none_or(|config| config.arm_only_after_verified),
+        strict_mode: existing.as_ref().is_none_or(|config| config.strict_mode),
         timing: existing
             .as_ref()
             .map(|config| config.timing.clone())
@@ -324,6 +325,11 @@ pub fn start(directory: &Path, dry_run: bool, notify: bool) -> io::Result<Value>
 /// reports whether the close deadline is currently allowed to arm.
 pub fn set_enabled(directory: &Path, enabled: bool) -> io::Result<Value> {
     let mut config = storage::read_config(directory)?;
+    if config.strict_mode {
+        return Err(io::Error::other(
+            "strict mode: the protection switch is locked; edit config.json directly",
+        ));
+    }
     config.enabled = enabled;
     storage::write_json(&directory.join("config.json"), &config)?;
     Ok(json!({"enabled":enabled}))
@@ -338,9 +344,27 @@ pub fn set_arm_mode(directory: &Path, arm_only_after_verified: bool) -> io::Resu
     Ok(json!({"armOnlyAfterVerified":arm_only_after_verified}))
 }
 
+/// Strict mode takes every runtime switch away from the status window, the tray,
+/// toast actions and the enable/disable CLI. Editing config.json stays the only
+/// way to change `enabled`, which the watchdog picks up within its config scan.
+pub fn set_strict_mode(directory: &Path, strict: bool) -> io::Result<Value> {
+    let mut config = storage::read_config(directory)?;
+    config.strict_mode = strict;
+    storage::write_json(&directory.join("config.json"), &config)?;
+    Ok(json!({"strictMode":strict}))
+}
+
 pub fn stop(directory: &Path) -> io::Result<Value> {
+    // Strict mode keeps `enabled` in the configuration file: stopping the process
+    // (maintenance, upgrades) must not silently disable protection, and logon
+    // startup brings the guard back armed on the next sign-in.
+    let mut strict = false;
     let disabled = if directory.join("config.json").exists() {
         match storage::read_config(directory) {
+            Ok(config) if config.strict_mode => {
+                strict = true;
+                false
+            }
             Ok(_) => {
                 set_enabled(directory, false)?;
                 true
@@ -376,7 +400,14 @@ pub fn stop(directory: &Path) -> io::Result<Value> {
                 ));
             }
         }
-        Ok(json!({"stopped":true,"enabled":if disabled{Some(false)}else{None}}))
+        let enabled = if strict {
+            Some(true)
+        } else if disabled {
+            Some(false)
+        } else {
+            None
+        };
+        Ok(json!({"stopped":true,"enabled":enabled,"strictMode":strict}))
     };
     match daemon::request(directory, "stop") {
         Ok(_) => {
@@ -512,5 +543,39 @@ mod tests {
             r#""C:\Other\bin\bilibili-focus-watchdog.exe" --background"#
         ));
         assert!(startup_command(directory).contains(r"\bin\bilibili-focus-watchdog.exe"));
+    }
+    #[test]
+    fn strict_mode_locks_every_runtime_protection_switch() {
+        let directory = std::env::temp_dir().join(format!(
+            "focus-strict-{}-{}",
+            std::process::id(),
+            storage::timestamp()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let mut config = crate::config::Config {
+            version: 1,
+            enabled: true,
+            arm_only_after_verified: true,
+            strict_mode: false,
+            target: crate::config::Target {
+                browser_path: std::env::current_exe().unwrap(),
+                user_data_dir: std::env::temp_dir(),
+                extension_id: "abcdefghijklmnopabcdefghijklmnop".into(),
+                allow_default_profile: false,
+                registry_browser: "chrome".into(),
+            },
+            timing: Default::default(),
+        };
+        storage::write_json(&directory.join("config.json"), &config).unwrap();
+        assert!(set_enabled(&directory, false).is_ok());
+        assert!(set_strict_mode(&directory, true).is_ok());
+        assert!(set_enabled(&directory, false).is_err());
+        assert!(set_enabled(&directory, true).is_err());
+        // Hand-editing the file remains the escape hatch and is picked up by the
+        // watchdog's configuration scan.
+        config.enabled = false;
+        storage::write_json(&directory.join("config.json"), &config).unwrap();
+        assert!(!storage::read_config(&directory).unwrap().enabled);
+        fs::remove_dir_all(&directory).unwrap();
     }
 }

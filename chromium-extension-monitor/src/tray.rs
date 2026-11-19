@@ -88,18 +88,24 @@ impl Tray {
         }
         for (id, label, enabled) in [
             (SHOW, "打开状态窗口", true),
-            (PAUSE, "暂停保护", status["enabled"] == true),
+            (
+                PAUSE,
+                "暂停保护",
+                status["enabled"] == true && status["strictMode"] != true,
+            ),
             (
                 RESUME,
                 "恢复保护",
-                status["enabled"] != true && status["state"] != "faulted",
+                status["enabled"] != true
+                    && status["state"] != "faulted"
+                    && status["strictMode"] != true,
             ),
             (BROWSER, "打开扩展管理页", true),
             (DIAGNOSE, "运行诊断", true),
             (TEST, "测试系统通知", true),
             (LOGS, "打开日志目录", true),
             (crate::desktop::CONFIG, "重新配置", true),
-            (EXIT, "停止保护并退出", true),
+            (EXIT, "停止保护并退出", status["strictMode"] != true),
         ] {
             let label = wide(label);
             unsafe {

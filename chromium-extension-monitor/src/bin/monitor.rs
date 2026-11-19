@@ -53,6 +53,11 @@ enum Command {
         #[arg(value_parser=["verified","immediate"])]
         mode: String,
     },
+    /// Lock the protection switch: GUI, tray and enable/disable refuse; edit config.json instead.
+    StrictMode {
+        #[arg(value_parser=["on","off"])]
+        mode: String,
+    },
     Status,
     Doctor,
     Stop,
@@ -120,6 +125,7 @@ fn main() {
             Command::Enable => install::set_enabled(&directory, true)?,
             Command::Disable => install::set_enabled(&directory, false)?,
             Command::ArmMode { mode } => install::set_arm_mode(&directory, mode != "immediate")?,
+            Command::StrictMode { mode } => install::set_strict_mode(&directory, mode == "on")?,
             Command::Status => install::status(&directory),
             Command::Doctor => {
                 let value = install::doctor(&directory);

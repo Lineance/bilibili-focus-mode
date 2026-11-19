@@ -170,7 +170,7 @@ fn snapshot(engine: &Engine, config: &Config, dry_run: bool, now: u64, verified:
         "state":engine.state,"enabled":config.enabled,"dryRun":dry_run,"targetPid":engine.instance.as_ref().map(|id|id.pid),
         "extensionConnected":engine.session.is_some() && engine.heartbeat_age(now)<config.timing.heartbeat_timeout_ms,
         "extensionId":config.target.extension_id,"remainingMs":engine.deadline.map(|end|end.saturating_sub(now)),
-        "armed":engine.armed,"reason":engine.reason,"verified":verified,"updatedAt":storage::timestamp()})
+        "armed":engine.armed,"strictMode":config.strict_mode,"reason":engine.reason,"verified":verified,"updatedAt":storage::timestamp()})
 }
 
 /// A configuration that requires a first handshake stays disarmed until this exact

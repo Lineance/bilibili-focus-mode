@@ -24,6 +24,23 @@
 
 开始菜单入口名为“Bilibili 专注守护”。日常操作使用托盘：双击打开状态，右键查看状态、暂停/恢复、诊断、测试通知、日志、重新配置和停止退出。关闭状态窗口会隐藏到托盘，不会暂停保护。
 
+### 严格模式
+
+严格模式（`strictMode`）把保护开关从所有运行时入口拿掉：
+
+- 状态窗口的“暂停/恢复保护”按钮、失联倒计时窗的“暂停保护”置灰，点击只会提示锁定原因；
+- 托盘菜单的“暂停/恢复保护”与“停止保护并退出”置灰；
+- 通知中心的“暂停保护”动作、`monitor.exe enable|disable` 均拒绝执行；
+- `monitor.exe stop` 仍可停止进程（升级维护需要），但**不会**改写 `enabled`，登录启动会在下次登录重新拉起保护。
+
+唯一的切换方式是直接编辑 `config.json` 的 `enabled` 字段（守护进程每 500 毫秒重读配置，改完即生效）。开启：
+
+```powershell
+.\monitor.exe strict-mode on
+```
+
+配置引导里也有同名勾选项。严格模式是增加摩擦的自我约束，不是安全边界：掌握本机权限的人总能绕过。
+
 ### 通知与倒计时
 
 - 正常浏览器启动允许短暂等待，超过去抖时间仍未连接才提醒。
@@ -82,6 +99,7 @@ cargo build --release --manifest-path chromium-extension-monitor/Cargo.toml
 .\monitor.exe disable      # 暂停保护，保持通信
 .\monitor.exe enable       # 开启保护（不再要求预先握手）
 .\monitor.exe arm-mode verified|immediate   # 首次握手后武装 / 立即武装
+.\monitor.exe strict-mode on|off            # 严格模式：锁定保护开关
 .\monitor.exe status
 .\monitor.exe doctor
 .\monitor.exe notify-test  # 提交通知并人工确认显示
@@ -123,6 +141,7 @@ Host/Watchdog 根据安装后的 `bin/` 父目录定位配置，开发测试支�
 | 正常关闭等待 | 3 秒 |
 | 唤醒恢复窗口 | 30 秒 |
 | 武装时机 | 首次握手成功后 |
+| 严格模式 | 关闭 |
 
 `armOnlyAfterVerified` 为 `true` 时，未完成过握手的安装只会记录“等待专注扩展首次连接”，不会进入倒计时、也不会关闭浏览器；握手成功后自动武装，之后的失联照常处置。改为 `immediate` 后该保护期取消。
 
@@ -138,7 +157,7 @@ Host/Watchdog 根据安装后的 `bin/` 父目录定位配置，开发测试支�
 
 ## 日志与状态
 
-- `config.json`：目标、时限、保护开关与武装模式。
+- `config.json`：目标、时限、保护开关、武装时机与严格模式。
 - `verified.json`：与目标绑定的握手验证。
 - `status.json`：最近状态；CLI 优先通过活跃管道查询，离线明确标记。
 - `desktop-status.json` / `tray-status.json`：桌面和通知接口结果，不声称已人工确认可见。

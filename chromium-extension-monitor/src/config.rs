@@ -54,6 +54,11 @@ pub struct Config {
     /// still needs in order to load the extension.
     #[serde(default = "arm_only_after_verified")]
     pub arm_only_after_verified: bool,
+    /// Strict mode removes every runtime protection switch: status window
+    /// buttons, tray menu, toast actions and the enable/disable CLI all refuse.
+    /// Hand-editing config.json becomes the only way to change `enabled`.
+    #[serde(default)]
+    pub strict_mode: bool,
     #[serde(default)]
     pub timing: Timing,
 }
@@ -126,6 +131,7 @@ mod tests {
             version: 1,
             enabled: false,
             arm_only_after_verified: true,
+            strict_mode: false,
             target: Target {
                 browser_path: std::env::current_exe().unwrap(),
                 user_data_dir: std::env::temp_dir(),
@@ -146,11 +152,10 @@ mod tests {
         let legacy: Config = serde_json::from_value(json!({"version":1,"target":target})).unwrap();
         assert!(!legacy.enabled);
         assert!(legacy.arm_only_after_verified);
-        let immediate: Config = serde_json::from_value(
-            json!({"version":1,"target":legacy.target.clone(),"armOnlyAfterVerified":false}),
-        )
-        .unwrap();
-        assert!(!immediate.arm_only_after_verified);
+        assert!(!legacy.strict_mode);
+        let explicit: Config = serde_json::from_value(json!({"version":1,"target":legacy.target.clone(),"armOnlyAfterVerified":false,"strictMode":true})).unwrap();
+        assert!(!explicit.arm_only_after_verified);
+        assert!(explicit.strict_mode);
     }
     #[test]
     fn rejects_unknown_or_unimplemented_configuration_fields() {

@@ -384,7 +384,12 @@ pub fn describe(status: &Value) -> String {
     } else {
         ""
     };
-    format!("{label}{mode}")
+    let strict = if status["strictMode"] == true {
+        "（严格模式）"
+    } else {
+        ""
+    };
+    format!("{label}{strict}{mode}")
 }
 pub fn open_logs(directory: &Path) -> io::Result<()> {
     let result = std::process::Command::new("explorer.exe")
@@ -439,7 +444,7 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
     let mut tray_state = String::new();
     let summary = control(main, "STATIC", "正在读取状态…", 0, 20, 16, 590, 70, 0);
     let details = control(main, "STATIC", "", 0, 20, 90, 590, 90, 0);
-    control(
+    let pause = control(
         main,
         "BUTTON",
         "暂停保护",
@@ -450,7 +455,7 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
         34,
         WS_TABSTOP,
     );
-    control(
+    let resume = control(
         main,
         "BUTTON",
         "恢复保护",
@@ -540,7 +545,7 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
     );
     let countdown = window("专注扩展已失联", 530, 220, &sender, true)?;
     let countdown_text = control(countdown, "STATIC", "", 0, 18, 18, 480, 90, 0);
-    control(
+    let countdown_pause = control(
         countdown,
         "BUTTON",
         "暂停保护",
@@ -556,6 +561,7 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
     let mut policy = NoticePolicy::default();
     let mut dismissed = None;
     let mut last_view = String::new();
+    let mut last_strict: Option<bool> = None;
     loop {
         let current = status
             .lock()
@@ -636,7 +642,12 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
             } else {
                 ""
             };
-            text(details, &format!("{target}{reason}{arming}"));
+            let locking = if current["strictMode"] == true {
+                "\n严格模式：界面与托盘已锁定，只能编辑 config.json 更改保护开关。"
+            } else {
+                ""
+            };
+            text(details, &format!("{target}{reason}{arming}{locking}"));
             last_view = view;
         }
         let warning = matches!(
@@ -661,6 +672,27 @@ fn run(directory: &Path, status: Arc<Mutex<Value>>, show: Arc<AtomicBool>) -> io
         } else {
             unsafe {
                 ShowWindow(countdown, SW_HIDE);
+            }
+        }
+        let strict = current["strictMode"] == true;
+        if last_strict != Some(strict) {
+            last_strict = Some(strict);
+            // Strict mode removes the runtime switches from this window and from
+            // the failure countdown; the commands stay wired so a click still
+            // explains the lock instead of silently doing nothing.
+            unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                    pause,
+                    i32::from(!strict),
+                );
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                    resume,
+                    i32::from(!strict),
+                );
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                    countdown_pause,
+                    i32::from(!strict),
+                );
             }
         }
         if show.swap(false, Ordering::SeqCst) {

@@ -136,7 +136,9 @@ impl NoticePolicy {
 }
 
 pub fn friendly_error(reason: &str) -> &str {
-    if reason == "watchdogNotRunning" {
+    if reason.contains("strict mode") {
+        "严格模式已锁定：保护开关只能通过直接编辑 config.json 修改。"
+    } else if reason == "watchdogNotRunning" {
         "本地监控程序未运行，请从托盘或 monitor.exe start 启动。"
     } else if reason.contains("origin") || reason.contains("extension ID") {
         "扩展 ID 与本地登记不一致。"
