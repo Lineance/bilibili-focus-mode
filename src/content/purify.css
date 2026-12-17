@@ -91,7 +91,9 @@ html.bfm-video-page .video-container-v1 .video-pod-above-modules {
 }
 
 /* 搜索页 */
-html.bfm-search-page #bili-header-container {
+html.bfm-search-page #bili-header-container,
+html.bfm-search-page .search-fixed-header,
+html.bfm-search-page .search-sticky-header {
   display: none !important;
 }
 html.bfm-search-page .search-panel-popover,
