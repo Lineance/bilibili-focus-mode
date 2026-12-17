@@ -36,7 +36,7 @@ enum Event {
 }
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-fn association(pid: u32, config: &Config) -> io::Result<InstanceId> {
+pub(crate) fn association(pid: u32, config: &Config) -> io::Result<InstanceId> {
     let chain = platform::ancestors(pid)?;
     let mut matches = vec![];
     for entry in chain {

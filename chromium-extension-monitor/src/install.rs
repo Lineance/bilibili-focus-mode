@@ -14,10 +14,11 @@ use std::{
     time::{Duration, Instant},
 };
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const BINARIES: [&str; 3] = [
+const BINARIES: [&str; 4] = [
     "monitor.exe",
     "bilibili-focus-host.exe",
     "bilibili-focus-watchdog.exe",
+    "bilibili-focus-watchdog-lite.exe",
 ];
 
 pub fn registry_key(target: &Target) -> String {
@@ -36,6 +37,14 @@ fn startup_name(directory: &Path) -> String {
 }
 fn watchdog(directory: &Path) -> PathBuf {
     platform::binary(directory, "bilibili-focus-watchdog.exe")
+}
+fn guard(directory: &Path, mode: crate::config::WatchdogMode) -> PathBuf {
+    match mode {
+        crate::config::WatchdogMode::Lite => {
+            platform::binary(directory, "bilibili-focus-watchdog-lite.exe")
+        }
+        crate::config::WatchdogMode::Standard => watchdog(directory),
+    }
 }
 /// Startup entries are matched case-insensitively and separator-insensitively so
 /// that values written by older installs (`bin/...`) are still recognised as ours.
@@ -65,6 +74,14 @@ pub fn autostart_enabled(directory: &Path) -> io::Result<bool> {
 }
 pub fn autostart(directory: &Path, enabled: bool) -> io::Result<()> {
     if enabled {
+        let mode = storage::read_config(directory)
+            .map(|config| config.watchdog_mode)
+            .unwrap_or_default();
+        if mode == crate::config::WatchdogMode::Lite {
+            // lite lives exactly as long as the browser; a logon entry would
+            // only resurrect the standard guard to fight over the same pipe.
+            return Ok(());
+        }
         let executable = watchdog(directory);
         if !executable.is_file() {
             return Err(io::Error::other(
@@ -134,6 +151,10 @@ pub fn install(directory: &Path, mut target: Target, login_start: bool) -> io::R
             .as_ref()
             .is_none_or(|config| config.arm_only_after_verified),
         strict_mode: existing.as_ref().is_none_or(|config| config.strict_mode),
+        watchdog_mode: existing
+            .as_ref()
+            .map(|config| config.watchdog_mode)
+            .unwrap_or_default(),
         timing: existing
             .as_ref()
             .map(|config| config.timing.clone())
@@ -280,8 +301,8 @@ pub fn start(directory: &Path, dry_run: bool, notify: bool) -> io::Result<Value>
     if let Ok(status) = daemon::request(directory, "status") {
         return Ok(status);
     }
-    storage::read_config(directory)?;
-    let binary = watchdog(directory);
+    let config = storage::read_config(directory)?;
+    let binary = guard(directory, config.watchdog_mode);
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -518,8 +539,15 @@ pub fn doctor(directory: &Path) -> Value {
     }
     checks.push(json!({"name":"notifications","ok":crate::notifications::identity_ready(directory),"detail":"Windows notification identity and Start Menu shortcut"}));
     let current = status(directory);
-    checks.push(json!({"name":"watchdog","ok":current["watchdogRunning"]==true && current["state"]!="faulted","status":current}));
-    checks.push(json!({"name":"nativeHandshake","ok":current["extensionConnected"]==true && current["verified"]==true,"detail":"keep the registered browser and extension communication running"}));
+    let lite = config.watchdog_mode == crate::config::WatchdogMode::Lite;
+    let lite_idle = lite && current["watchdogRunning"] != true;
+    checks.push(json!({"name":"watchdog",
+        "ok": if lite_idle { true } else { current["watchdogRunning"]==true && current["state"]!="faulted" },
+        "detail": if lite_idle { "lite 模式：浏览器未运行时守护已退出，属正常状态" } else { "" },
+        "status":current}));
+    checks.push(json!({"name":"nativeHandshake",
+        "ok": if lite_idle { true } else { current["extensionConnected"]==true && current["verified"]==true },
+        "detail":"keep the registered browser and extension communication running"}));
     checks.push(json!({"name":"browserPaths","ok":config.target.browser_path.is_file() && config.target.user_data_dir.is_dir()}));
     let ok = checks.iter().all(|check| check["ok"] == true);
     json!({"ok":ok,"checks":checks,"autostart":registry::read(RUN_KEY,&startup_name(directory),VIEW64).ok().flatten().as_deref()==Some(&startup_command(directory))})
@@ -557,6 +585,7 @@ mod tests {
             enabled: true,
             arm_only_after_verified: true,
             strict_mode: false,
+            watchdog_mode: crate::config::WatchdogMode::Standard,
             target: crate::config::Target {
                 browser_path: std::env::current_exe().unwrap(),
                 user_data_dir: std::env::temp_dir(),

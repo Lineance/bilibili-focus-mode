@@ -487,6 +487,7 @@ mod tests {
             enabled: false,
             arm_only_after_verified: true,
             strict_mode: false,
+            watchdog_mode: crate::config::WatchdogMode::default(),
             timing: Default::default(),
             target: crate::config::Target {
                 browser_path: browser.clone(),

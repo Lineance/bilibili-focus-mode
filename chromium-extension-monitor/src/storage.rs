@@ -58,6 +58,33 @@ pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     write_bytes(path, &serde_json::to_vec_pretty(value)?)
 }
 
+/// Same atomic replacement, but without flush barriers: status snapshots are
+/// diagnostics, and an always-idle guard must not wake the disk every second.
+pub fn write_json_relaxed(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing parent directory"))?;
+    fs::create_dir_all(parent)?;
+    let temp = parent.join(format!(
+        ".{}-{}-{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id(),
+        timestamp()
+    ));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)?;
+    file.write_all(&bytes)?;
+    drop(file);
+    let result = crate::windows_runtime::replace_file_relaxed(&temp, path);
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
 pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()

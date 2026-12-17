@@ -21,6 +21,22 @@ fn default_browser() -> String {
     "chrome".into()
 }
 
+/// `standard` keeps the always-on guard with discovery and targeted close.
+/// `lite` runs a transient remind-only guard whose lifetime is bound to the
+/// registered browser process; it is spawned by the native host on demand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WatchdogMode {
+    Standard,
+    Lite,
+}
+
+impl Default for WatchdogMode {
+    fn default() -> Self {
+        Self::Standard
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Timing {
@@ -59,6 +75,8 @@ pub struct Config {
     /// Hand-editing config.json becomes the only way to change `enabled`.
     #[serde(default)]
     pub strict_mode: bool,
+    #[serde(default)]
+    pub watchdog_mode: WatchdogMode,
     #[serde(default)]
     pub timing: Timing,
 }
@@ -132,6 +150,7 @@ mod tests {
             enabled: false,
             arm_only_after_verified: true,
             strict_mode: false,
+            watchdog_mode: WatchdogMode::Standard,
             target: Target {
                 browser_path: std::env::current_exe().unwrap(),
                 user_data_dir: std::env::temp_dir(),
@@ -156,6 +175,15 @@ mod tests {
         let explicit: Config = serde_json::from_value(json!({"version":1,"target":legacy.target.clone(),"armOnlyAfterVerified":false,"strictMode":true})).unwrap();
         assert!(!explicit.arm_only_after_verified);
         assert!(explicit.strict_mode);
+    }
+    #[test]
+    fn watchdog_mode_defaults_to_standard_and_parses_lite() {
+        let target = json!({"browserPath":r"C:\b\chrome.exe","userDataDir":r"C:\profile","extensionId":"abcdefghijklmnopabcdefghijklmnop"});
+        let legacy: Config = serde_json::from_value(json!({"version":1,"target":target})).unwrap();
+        assert_eq!(legacy.watchdog_mode, WatchdogMode::Standard);
+        let lite: Config = serde_json::from_value(json!({"version":1,"target":legacy.target,"watchdogMode":"lite"})).unwrap();
+        assert_eq!(lite.watchdog_mode, WatchdogMode::Lite);
+        assert!(serde_json::from_value::<Config>(json!({"version":1,"target":legacy.target,"watchdogMode":"paranoid"})).is_err());
     }
     #[test]
     fn rejects_unknown_or_unimplemented_configuration_fields() {

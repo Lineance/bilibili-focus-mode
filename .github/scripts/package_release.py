@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARIES = ('monitor.exe', 'bilibili-focus-host.exe', 'bilibili-focus-watchdog.exe')
+BINARIES = ('monitor.exe', 'bilibili-focus-host.exe', 'bilibili-focus-watchdog.exe', 'bilibili-focus-watchdog-lite.exe')
 
 
 def versions(root):

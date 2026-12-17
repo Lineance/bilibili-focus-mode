@@ -8,6 +8,8 @@ pub mod engine;
 pub mod host;
 #[cfg(windows)]
 pub mod install;
+#[cfg(windows)]
+pub mod lite;
 pub mod notices;
 #[cfg(windows)]
 pub mod notifications;

@@ -122,16 +122,19 @@ impl InstanceLock {
 }
 
 pub fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    replace_file_with(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+}
+
+/// Status files only need rename atomicity; dropping WRITE_THROUGH avoids a
+/// disk barrier per write.
+pub fn replace_file_relaxed(from: &Path, to: &Path) -> io::Result<()> {
+    replace_file_with(from, to, MOVEFILE_REPLACE_EXISTING)
+}
+
+fn replace_file_with(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     let from = wide(&from.to_string_lossy());
     let to = wide(&to.to_string_lossy());
-    if unsafe {
-        MoveFileExW(
-            from.as_ptr(),
-            to.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    } == 0
-    {
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

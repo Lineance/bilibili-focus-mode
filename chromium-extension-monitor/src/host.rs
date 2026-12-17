@@ -1,9 +1,18 @@
 use crate::{
+    config::{Config, WatchdogMode},
     protocol::{read_frame, write_frame, Message},
     storage,
 };
 use serde_json::json;
-use std::{io, path::Path, sync::mpsc, thread};
+use std::{
+    io,
+    os::windows::process::CommandExt,
+    path::Path,
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 enum Input {
     Browser(Option<Message>),
@@ -14,6 +23,47 @@ enum Input {
 /// stdin is read independently so EOF ends this host even during a pending IPC
 /// response. One worker owns the synchronous Windows pipe: a cloned handle with
 /// a blocking ReadFile can otherwise prevent the next WriteFile from running.
+/// The guard is spawned on demand: without it the pipe does not exist and the
+/// host used to fail outright, leaving the extension without a status channel.
+/// stdout MUST stay detached — the host's own stdout is the native messaging
+/// channel to Chrome, and an inherited handle would corrupt it.
+fn spawn_guard(directory: &Path, config: &Config) -> io::Result<()> {
+    let binary = match config.watchdog_mode {
+        WatchdogMode::Lite => "bilibili-focus-watchdog-lite.exe",
+        WatchdogMode::Standard => "bilibili-focus-watchdog.exe",
+    };
+    let path = crate::platform::binary(directory, binary);
+    if !path.is_file() {
+        return Err(io::Error::other(format!("guard binary is missing: {}", path.display())));
+    }
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join("startup.log"))?;
+    let mut command = Command::new(path);
+    if config.watchdog_mode == WatchdogMode::Standard {
+        command.arg("--background");
+    }
+    command
+        .arg("--data-dir")
+        .arg(directory)
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log));
+    crate::windows_runtime::spawn_detached(&mut command)?;
+    Ok(())
+}
+
+fn open_guard_pipe(directory: &Path) -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(storage::pipe_name(directory))
+}
+
+/// Run the stdin/pipe bridge. `run` reads the registration, verifies the caller
+/// and ensures a guard process exists before any request is forwarded.
 pub fn run(directory: &Path, args: &[String]) -> io::Result<()> {
     let config = storage::read_config(directory)?;
     let origin = args
@@ -31,10 +81,20 @@ pub fn run(directory: &Path, args: &[String]) -> io::Result<()> {
     {
         return Err(io::Error::other("unexpected native host argument"));
     }
-    let mut pipe = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(storage::pipe_name(directory))?;
+    let mut pipe = match open_guard_pipe(directory) {
+        Ok(pipe) => pipe,
+        Err(_) => {
+            spawn_guard(directory, &config)?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match open_guard_pipe(directory) {
+                    Ok(pipe) => break pipe,
+                    Err(error) if Instant::now() >= deadline => return Err(error),
+                    Err(_) => thread::sleep(Duration::from_millis(100)),
+                }
+            }
+        }
+    };
     let (sender, receiver) = mpsc::sync_channel(16);
     let browser_sender = sender.clone();
     let (requests, pending) = mpsc::sync_channel::<Message>(16);
