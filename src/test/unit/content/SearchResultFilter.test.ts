@@ -67,7 +67,7 @@ describe('SearchResultFilter', () => {
       expect(cards[1].hasAttribute('data-filtered')).toBe(true);
     });
 
-    it('should set opacity from 0.9 by row', () => {
+    it('should set opacity from 0.45 decreasing by row', () => {
       // Create 15 cards (3 rows of 5)
       let html = '';
       for (let i = 0; i < 15; i++) {
@@ -84,12 +84,12 @@ describe('SearchResultFilter', () => {
       filter.filterResults({ hideAds: false, hideNonKeyword: true });
 
       const cards = document.querySelectorAll('.bili-video-card');
-      // First row (index 0-4): opacity = 0.9
-      expect(parseFloat((cards[0] as HTMLElement).style.getPropertyValue('--filter-opacity'))).toBeCloseTo(0.9);
-      // Second row (index 5-9): opacity = 0.92
-      expect(parseFloat((cards[5] as HTMLElement).style.getPropertyValue('--filter-opacity'))).toBeCloseTo(0.92);
-      // Third row (index 10-14): opacity = 0.94
-      expect(parseFloat((cards[10] as HTMLElement).style.getPropertyValue('--filter-opacity'))).toBeCloseTo(0.94);
+      // First row (index 0-4): opacity = 0.45
+      expect(parseFloat((cards[0] as HTMLElement).style.getPropertyValue('--filter-opacity'))).toBeCloseTo(0.45);
+      // Second row (index 5-9): opacity = 0.4
+      expect(parseFloat((cards[5] as HTMLElement).style.getPropertyValue('--filter-opacity'))).toBeCloseTo(0.4);
+      // Third row (index 10-14): opacity = 0.35
+      expect(parseFloat((cards[10] as HTMLElement).style.getPropertyValue('--filter-opacity'))).toBeCloseTo(0.35);
     });
 
     it('should hide ads with display:none', () => {

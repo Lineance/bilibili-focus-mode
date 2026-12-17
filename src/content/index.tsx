@@ -15,7 +15,7 @@ import { NavigationWatcher } from './NavigationWatcher';
 import { PermissionOrchestrator } from './PermissionOrchestrator';
 import { StyleOrchestrator } from './StyleOrchestrator';
 import { MigratedComponentOrchestrator } from './MigratedComponentOrchestrator';
-import './purify.css';
+// purify.css 由 manifest content_scripts.css 注入(document_start),不走 JS 导入
 
 if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
   // Extension context not available, skip initialization
@@ -53,7 +53,48 @@ if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
   const styleOrchestrator = new StyleOrchestrator(styleService, styleInjector, permissionChecker, metadataExtractor, migratedOrchestrator);
   const searchBoxManager = new SearchBoxManager();
 
+  /**
+   * 页面作用域标记,配合 manifest 静态 CSS(purify.css)在首帧前生效;
+   * SPA 路由变化时在 onNavigate 里刷新。
+   */
+  function applyPageClasses(): void {
+    const root = document.documentElement;
+    const pathname = window.location.pathname;
+    const isVideoPage = pathname.startsWith('/video/') || pathname.startsWith('/bangumi/play/');
+    root.classList.toggle('bfm-video-page', isVideoPage);
+    // 视频页每次导航都先进入待判决状态,由 PermissionOrchestrator 在判决后解除
+    root.classList.toggle('bfm-pending', isVideoPage);
+    const isSearch = window.location.host === 'search.bilibili.com';
+    root.classList.toggle('bfm-search-page', isSearch);
+    if (isSearch) {
+      const hasKeyword = new URLSearchParams(window.location.search).has('keyword');
+      root.classList.toggle('bfm-search-entry', !hasKeyword);
+      root.classList.toggle('bfm-search-results', hasKeyword);
+    } else {
+      root.classList.remove('bfm-search-entry', 'bfm-search-results');
+    }
+    root.classList.toggle(
+      'bfm-homepage',
+      window.location.host === 'www.bilibili.com' &&
+        (pathname === '/' || pathname === '/index.html'),
+    );
+  }
+
+  // document_start 阶段立即打标记:静态 CSS 的作用域必须在首帧前就位
+  applyPageClasses();
+
+  // 拦截判决前的预遮挡:pending 期间持续暂停视频,防止"闪一下+已经开播"
+  setInterval(() => {
+    if (!document.documentElement.classList.contains('bfm-pending')) return;
+    const video = document.querySelector('video');
+    if (video && !video.paused) {
+      video.dataset.bfmAutopaused = '1';
+      video.pause();
+    }
+  }, 400);
+
   function onNavigate() {
+    applyPageClasses();
     styleOrchestrator.checkHomepageRedirect();
     styleOrchestrator.applyStyleSimplification();
     permissionOrchestrator.checkPermission();

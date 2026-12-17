@@ -4,17 +4,38 @@ import { logger } from '@core/utils/logger';
 
 export class VideoMetadataExtractor {
   /**
-   * Extract video metadata from page
+   * Extract video metadata from page. Bangumi play pages get a synthetic id
+   * (EP_/SS_, same convention as LIVE_) so permission checks and debt tracking
+   * cover anime episodes exactly like regular videos.
    */
   extractVideoMetadata(collectionDetectionEnabled: boolean): VideoMetadata | null {
     const bvidMatch = window.location.pathname.match(/\/video\/(BV\w{1,50})/);
-    if (!bvidMatch) return null;
+    const bangumiMatch = window.location.pathname.match(/\/bangumi\/play\/(ep|ss)(\d+)/);
 
-    const bvid = bvidMatch[1];
-    const titleEl = document.querySelector('h1.video-title, .video-title, h1.title');
+    let bvid: string;
+    let titleSelector: string;
+    if (bangumiMatch) {
+      bvid = `${bangumiMatch[1].toUpperCase()}_${bangumiMatch[2]}`;
+      titleSelector = 'h1.media-info-title, .media-info-title, .bangumi-title';
+    } else if (bvidMatch) {
+      bvid = bvidMatch[1];
+      titleSelector = 'h1.video-title, .video-title, h1.title';
+    } else {
+      return null;
+    }
+
+    const titleEl = document.querySelector(titleSelector);
     const uploaderEl = document.querySelector('.up-name, .username, .up-info__name, a.up-name');
 
-    let titleText = titleEl?.textContent?.trim().slice(0, TITLE_MAX_LENGTH) || 'Unknown';
+    let titleText = titleEl?.textContent?.trim().slice(0, TITLE_MAX_LENGTH) || '';
+    if (!titleText) {
+      // 番剧页兜底:document.title 形如 "<标题> - 哔哩哔哩"
+      titleText = document.title
+        .replace(/ - (?:哔哩哔哩|bilibili)\s*$/, '')
+        .trim()
+        .slice(0, TITLE_MAX_LENGTH);
+    }
+    if (!titleText) titleText = 'Unknown';
 
     if (collectionDetectionEnabled) {
       const collectionTitleEl = document.querySelector('.video-collection-title, .collection-title, .multi-page-title');
@@ -28,7 +49,8 @@ export class VideoMetadataExtractor {
     return {
       bvid,
       title: titleText,
-      uploader: uploaderEl?.textContent?.trim() || 'Unknown',
+      // 番剧没有 UP 主;固定名称让"允许 UP 主"可以批量放行全部番剧
+      uploader: uploaderEl?.textContent?.trim() || '番剧',
       coverUrl,
       tag: 'ENTERTAINMENT',
       addedAt: Date.now(),

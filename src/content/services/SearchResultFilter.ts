@@ -70,12 +70,11 @@ export class SearchResultFilter {
         return;
       }
 
-      // 不匹配的结果显示蒙版
+      // 不匹配的结果灰化
       if (config.hideNonKeyword && !this.isTitleMatch(title)) {
-        // 计算当前行（从1开始）
+        // 计算当前行（从1开始）：越靠前越清晰，越往后越淡
         const currentRow = Math.floor(index / COLS) + 1;
-        // 从90%开始，每行增加2%，最大100%
-        const opacity = Math.min(0.9 + (currentRow - 1) * 0.02, 1.0);
+        const opacity = Math.max(0.45 - (currentRow - 1) * 0.05, 0.2);
 
         el.setAttribute('data-filtered', 'true');
         el.style.setProperty('--filter-opacity', opacity.toString());

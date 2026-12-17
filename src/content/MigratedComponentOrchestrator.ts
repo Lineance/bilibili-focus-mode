@@ -16,6 +16,7 @@ export class MigratedComponentOrchestrator {
   private appearanceGenerator = new AppearanceCSSGenerator();
   private maskPanelObserver: MutationObserver | null = null;
   private speedController = new SpeedController();
+  private autoWideTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private styleInjector: StyleInjector) {}
 
@@ -72,7 +73,37 @@ export class MigratedComponentOrchestrator {
       this.speedController.enableSpeedMemory();
     }
 
+    this.startAutoWideScreen();
+
     logger.debug('MigratedOrchestrator', 'Video player enhancement applied:', config);
+  }
+
+  /**
+   * 无合集/多P面板的视频自动进入宽屏。播放器 DOM 晚于内容脚本就绪,轮询等待;
+   * 已在宽屏(用户手动选择)时不重复触发。
+   */
+  private startAutoWideScreen(): void {
+    if (this.autoWideTimer) clearTimeout(this.autoWideTimer);
+    let tries = 0;
+    const tick = (): void => {
+      const container = document.querySelector('.bpx-player-container');
+      const wideButton = document.querySelector<HTMLElement>('.bpx-player-ctrl-wide');
+      if (!container || !wideButton) {
+        if (++tries < 30) {
+          this.autoWideTimer = setTimeout(tick, 1000);
+        } else {
+          this.autoWideTimer = null;
+        }
+        return;
+      }
+      this.autoWideTimer = null;
+      const alreadyWide = container.getAttribute('data-screen') === 'wide' ||
+        container.classList.contains('bpx-player-screenmode');
+      if (!alreadyWide && !document.querySelector('.video-pod')) {
+        wideButton.click();
+      }
+    };
+    tick();
   }
 
   private startMaskPanelRemoval(): void {
@@ -111,6 +142,10 @@ export class MigratedComponentOrchestrator {
     this.styleInjector.removeNamed('appearance-enhancement');
     this.styleInjector.removeNamed('live-enhancement');
     this.stopMaskPanelRemoval();
+    if (this.autoWideTimer) {
+      clearTimeout(this.autoWideTimer);
+      this.autoWideTimer = null;
+    }
     this.speedController.disable();
   }
 }

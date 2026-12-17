@@ -5,6 +5,12 @@ export function getVideoUrl(bvid: string): string {
   if (bvid.startsWith('LIVE_')) {
     return `https://live.bilibili.com/${bvid.replace('LIVE_', '')}`;
   }
+  if (bvid.startsWith('EP_')) {
+    return `https://www.bilibili.com/bangumi/play/ep${bvid.slice(3)}`;
+  }
+  if (bvid.startsWith('SS_')) {
+    return `https://www.bilibili.com/bangumi/play/ss${bvid.slice(3)}`;
+  }
   return `https://www.bilibili.com/video/${bvid}`;
 }
 

@@ -31,15 +31,14 @@ export function NativeMonitorStatus(): React.JSX.Element {
       <div className="fm-monitor-status__header">
         <div className="fm-monitor-status__title">
           <Icon name={CONNECTION_ICONS[status.state]} size={16} />
-          <span>连接状态：{statusLabel}</span>
+          <span>外部连接：{statusLabel}</span>
         </div>
         <Button variant="subtle" size="sm" icon="refresh" onClick={() => { void refresh(); }}>
           刷新
         </Button>
       </div>
       <div className="fm-monitor-status__line">
-        <span className="fm-monitor-status__label">保护状态</span>
-        <span className="fm-monitor-status__value">{protectionLabel}</span>
+        <span className="fm-monitor-status__value">保护状态：{protectionLabel}</span>
       </div>
       {monitor?.targetPid && (
         <div className="fm-monitor-status__line">

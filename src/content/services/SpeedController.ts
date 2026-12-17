@@ -2,15 +2,12 @@ import { logger } from '@core/utils/logger';
 
 const SPEED_STORAGE_KEY = 'videoSpeedMemory';
 
-interface PatchedVideo extends HTMLVideoElement {
-  __bfmSpeedPatched?: boolean;
-  __bfmOriginalPlaybackRate?: PropertyDescriptor;
-}
-
 export class SpeedController {
-  private videoElement: PatchedVideo | null = null;
+  private videoElement: HTMLVideoElement | null = null;
   private speedObserver: MutationObserver | null = null;
   private loadedDataHandler: (() => void) | null = null;
+  private rateClickHandler: ((e: Event) => void) | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private enabled = false;
   private speedMemoryEnabled = false;
   private minSpeed = 0.0625;
@@ -33,35 +30,79 @@ export class SpeedController {
   disable(): void {
     this.enabled = false;
     this.speedMemoryEnabled = false;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.rateClickHandler) {
+      document.removeEventListener('click', this.rateClickHandler, true);
+      this.rateClickHandler = null;
+    }
     this.cleanup();
     logger.debug('SpeedController', 'Disabled');
   }
 
   private setupVideoElement(): void {
-    const video = document.querySelector('video') as PatchedVideo | null;
-    if (!video || video === this.videoElement) return;
+    const video = document.querySelector('video');
+    if (!video) {
+      // 播放器晚于内容脚本挂载(整页路由场景):轮询等待,否则倍速功能静默失效
+      if (!this.retryTimer && (this.enabled || this.speedMemoryEnabled)) {
+        let tries = 0;
+        const tick = (): void => {
+          if (document.querySelector('video')) {
+            this.retryTimer = null;
+            this.setupVideoElement();
+            return;
+          }
+          if (++tries < 30 && (this.enabled || this.speedMemoryEnabled)) {
+            this.retryTimer = setTimeout(tick, 1000);
+          } else {
+            this.retryTimer = null;
+          }
+        };
+        this.retryTimer = setTimeout(tick, 1000);
+      }
+      return;
+    }
 
-    // Switching videos (SPA navigation) must release resources attached to the
-    // previous element, otherwise observers and property patches pile up.
-    this.releaseVideoElement();
+    if (video !== this.videoElement) {
+      // Switching videos (SPA navigation) must release resources attached to the
+      // previous element, otherwise observers and property patches pile up.
+      this.releaseVideoElement();
+      this.videoElement = video;
 
-    this.videoElement = video;
+      if (this.enabled) {
+        this.injectExtendedSpeedOptions();
+      }
 
-    if (this.enabled) {
-      this.injectExtendedSpeedOptions();
+      this.loadedDataHandler = () => {
+        if (this.speedMemoryEnabled) {
+          this.restoreSpeed();
+        }
+      };
+      video.addEventListener('loadeddata', this.loadedDataHandler);
     }
 
     if (this.speedMemoryEnabled) {
+      this.attachRateMenuListener();
       this.restoreSpeed();
-      this.watchSpeedChanges();
     }
+  }
 
-    this.loadedDataHandler = () => {
-      if (this.speedMemoryEnabled) {
-        this.restoreSpeed();
-      }
+  /**
+   * Persist rates the user picked in Bilibili's own menu. The old instance-level
+   * playbackRate patch saved every programmatic set too, so the player's own
+   * reset-to-1.0 on load clobbered the remembered speed before a restore ran.
+   */
+  private attachRateMenuListener(): void {
+    if (this.rateClickHandler) return;
+    this.rateClickHandler = (e: Event) => {
+      const item = (e.target as HTMLElement).closest?.('.bpx-player-ctrl-playbackrate-menu-item');
+      if (!item || !this.speedMemoryEnabled) return;
+      const rate = parseFloat((item as HTMLElement).dataset.value || '');
+      if (!isNaN(rate)) void this.saveSpeed(rate);
     };
-    video.addEventListener('loadeddata', this.loadedDataHandler);
+    document.addEventListener('click', this.rateClickHandler, true);
   }
 
   private injectExtendedSpeedOptions(): void {
@@ -72,7 +113,11 @@ export class SpeedController {
 
     this.speedObserver?.disconnect();
     this.speedObserver = new MutationObserver(() => {
-      this.addCustomSpeedOptions();
+      // 注入成功即断开:播放器子树在播放期间持续变动,常驻 observer 空转
+      if (this.addCustomSpeedOptions() && this.speedObserver) {
+        this.speedObserver.disconnect();
+        this.speedObserver = null;
+      }
     });
 
     this.speedObserver.observe(player, {
@@ -80,15 +125,21 @@ export class SpeedController {
       subtree: true,
     });
 
-    setTimeout(() => this.addCustomSpeedOptions(), 1000);
+    setTimeout(() => {
+      if (this.addCustomSpeedOptions() && this.speedObserver) {
+        this.speedObserver.disconnect();
+        this.speedObserver = null;
+      }
+    }, 1000);
   }
 
-  private addCustomSpeedOptions(): void {
+  /** @returns true 当菜单存在(已注入或此前注入过) */
+  private addCustomSpeedOptions(): boolean {
     const speedMenu = document.querySelector('.bpx-player-ctrl-playbackrate, .bilibili-player-video-btn-speed');
-    if (!speedMenu) return;
+    if (!speedMenu) return false;
 
     const existingCustom = speedMenu.querySelector('.bfm-custom-speed');
-    if (existingCustom) return;
+    if (existingCustom) return true;
 
     const container = document.createElement('div');
     container.className = 'bfm-custom-speed';
@@ -124,28 +175,7 @@ export class SpeedController {
     container.appendChild(rateLabel);
 
     speedMenu.appendChild(container);
-  }
-
-  private watchSpeedChanges(): void {
-    const video = this.videoElement;
-    if (!video || video.__bfmSpeedPatched) return;
-
-    const originalRate = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate');
-    if (!originalRate) return;
-
-    Object.defineProperty(video, 'playbackRate', {
-      get: () => originalRate.get?.call(video) ?? 1,
-      set: (rate: number) => {
-        originalRate.set?.call(video, rate);
-        if (this.speedMemoryEnabled) {
-          void this.saveSpeed(rate);
-        }
-      },
-      configurable: true,
-    });
-
-    video.__bfmSpeedPatched = true;
-    video.__bfmOriginalPlaybackRate = originalRate;
+    return true;
   }
 
   private async saveSpeed(rate: number): Promise<void> {
@@ -183,8 +213,11 @@ export class SpeedController {
   }
 
   private getCurrentBvid(): string | null {
-    const match = window.location.pathname.match(/\/video\/(BV[a-zA-Z0-9]+)/);
-    return match ? match[1] : null;
+    const bvMatch = window.location.pathname.match(/\/video\/(BV[a-zA-Z0-9]+)/);
+    if (bvMatch) return bvMatch[1];
+    const bangumiMatch = window.location.pathname.match(/\/bangumi\/play\/(ep|ss)(\d+)/);
+    if (bangumiMatch) return `${bangumiMatch[1].toUpperCase()}_${bangumiMatch[2]}`;
+    return null;
   }
 
   private releaseVideoElement(): void {
@@ -196,13 +229,6 @@ export class SpeedController {
     if (this.videoElement) {
       if (this.loadedDataHandler) {
         this.videoElement.removeEventListener('loadeddata', this.loadedDataHandler);
-      }
-      if (this.videoElement.__bfmSpeedPatched) {
-        // Remove the instance-level override so the native prototype accessor
-        // is used again (and so a future video does not inherit this patch).
-        delete (this.videoElement as unknown as Record<string, unknown>).playbackRate;
-        delete this.videoElement.__bfmSpeedPatched;
-        delete this.videoElement.__bfmOriginalPlaybackRate;
       }
     }
 

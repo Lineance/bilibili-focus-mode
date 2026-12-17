@@ -4,6 +4,9 @@ export class VideoPlayerCSSGenerator {
   generate(options: VideoPlayerSimplificationOptions): string {
     const rules: string[] = [];
 
+    // 顶栏隐藏、充电/关注按钮、标签/横幅、合集面板重排等结构性净化
+    // 已随 purify.css 在 document_start 静态注入,这里只保留选项化规则。
+
     if (options.hideComments) {
       rules.push(`
         #comment, #commentapp, .comment-area, .reply-wrapper,

@@ -36,22 +36,24 @@
   flex: 1 !important;
   height: 40px !important;
   padding: 0 16px !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  /* Solid surface + dark text: the search page is light, and translucent
+     white-on-white rendered typed keywords invisible. */
+  border: 1px solid #e3e5e7 !important;
   border-radius: 8px !important;
-  background: rgba(255, 255, 255, 0.1) !important;
-  color: white !important;
+  background: #ffffff !important;
+  color: #18191c !important;
   font-size: 14px !important;
   outline: none !important;
-  transition: border-color 0.2s, background 0.2s !important;
+  transition: border-color 0.2s, box-shadow 0.2s !important;
 }
 
 .bfm-searchbox__input::placeholder {
-  color: rgba(255, 255, 255, 0.5) !important;
+  color: #9499a0 !important;
 }
 
 .bfm-searchbox__input:focus {
   border-color: #00a1d6 !important;
-  background: rgba(255, 255, 255, 0.15) !important;
+  box-shadow: 0 0 0 2px rgba(0, 161, 214, 0.15) !important;
 }
 
 .bfm-searchbox-host--center .bfm-searchbox__input {

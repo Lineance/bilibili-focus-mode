@@ -53,6 +53,19 @@ export class PermissionOrchestrator {
     }
   }
 
+  /**
+   * 解除拦截判决前的预遮挡,并恢复被自动暂停的视频(仅恢复我们暂停的那些,
+   * 用户手动暂停的不动)。
+   */
+  private clearPendingBlock(): void {
+    document.documentElement.classList.remove('bfm-pending');
+    document.querySelectorAll('video[data-bfm-autopaused]').forEach((el) => {
+      const video = el as HTMLVideoElement;
+      video.removeAttribute('data-bfm-autopaused');
+      void video.play().catch(() => {});
+    });
+  }
+
   private async runCheckPermission(): Promise<void> {
     logger.debug('Content', 'Checking permission...');
 
@@ -67,6 +80,7 @@ export class PermissionOrchestrator {
 
     if (!metadata) {
       logger.debug('Content', 'No metadata found, removing block');
+      this.clearPendingBlock();
       this.videoTracker.stopTracking();
       this.blockOverlayManager.remove();
       return;
@@ -76,6 +90,7 @@ export class PermissionOrchestrator {
 
     if (!result) {
       logger.debug('Content', 'Failed to get permission result, allowing video');
+      this.clearPendingBlock();
       this.blockOverlayManager.remove();
       return;
     }
@@ -88,6 +103,7 @@ export class PermissionOrchestrator {
 
     if (result.uploaderAllowed) {
       logger.debug('Content', 'Uploader is in allowlist, allowing video');
+      this.clearPendingBlock();
       this.blockOverlayManager.remove();
       return;
     }
@@ -133,8 +149,11 @@ export class PermissionOrchestrator {
         () => this.blockOverlayManager.openManagerPage(),
         handleDailyBypass
       );
+      // 遮罩已在 DOM,内容可以安全显示(被遮罩完全覆盖)
+      this.clearPendingBlock();
     } else {
       logger.debug('Content', 'Permission granted, removing block');
+      this.clearPendingBlock();
       this.blockOverlayManager.remove();
     }
   }

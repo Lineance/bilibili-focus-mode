@@ -26,23 +26,99 @@
   display: none !important;
 }
 
-/* Search-result dimming mask */
+/* Search-result dimming: gray-out non-keyword cards instead of covering them
+   with a near-black sheet, so titles stay recognizable and hidden rows do not
+   read as broken thumbnails. Hover restores the card. */
 .bili-video-card[data-filtered="true"] {
-  position: relative !important;
-  pointer-events: auto !important;
+  opacity: var(--filter-opacity, 0.4) !important;
+  filter: grayscale(0.9) !important;
+  transition: opacity 0.25s ease, filter 0.25s ease !important;
 }
 
-.bili-video-card[data-filtered="true"]::after {
-  content: '' !important;
-  position: absolute !important;
-  inset: 0 !important;
-  z-index: 10 !important;
-  pointer-events: none !important;
-  border-radius: inherit !important;
-  background: rgba(10, 12, 16, var(--filter-opacity, 0.7)) !important;
-  transition: opacity 0.25s ease !important;
+.bili-video-card[data-filtered="true"]:hover {
+  opacity: 1 !important;
+  filter: none !important;
 }
 
-.bili-video-card[data-filtered="true"]:hover::after {
-  opacity: 0 !important;
+/* ---- 页面级净化:manifest css 于 document_start 注入,抢在首帧之前 ----
+   作用域由内容脚本按 URL 同步打在 <html> 上,避免异步配置读取造成的
+   原始界面闪烁(先渲染后隐藏)。 */
+
+/* 视频/番剧播放页 */
+html.bfm-video-page #biliMainHeader {
+  display: none !important;
+}
+html.bfm-video-page .video-container-v1 .left-container,
+html.bfm-video-page .video-container-v1 .right-container-inner {
+  top: 0 !important;
+}
+html.bfm-video-page .upinfo-btn-panel .new-charge-btn,
+html.bfm-video-page .upinfo-btn-panel .follow-btn {
+  display: none !important;
+}
+html.bfm-video-page .video-tag-container,
+html.bfm-video-page .video-resource-list {
+  display: none !important;
+}
+/* 合集/多P面板提到播放器上方,宽度与播放器一致 */
+html.bfm-video-page .video-container-v1 {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 350px !important;
+  grid-template-rows: auto auto 1fr !important;
+}
+html.bfm-video-page .video-container-v1 .right-container,
+html.bfm-video-page .video-container-v1 .right-container-inner,
+html.bfm-video-page .video-container-v1 .rcmd-tab {
+  display: contents !important;
+}
+html.bfm-video-page .video-container-v1 .video-pod {
+  grid-column: 1 / -1 !important;
+  grid-row: 1 !important;
+  max-height: 44vh !important;
+  overflow-y: auto !important;
+}
+html.bfm-video-page .video-container-v1 .left-container {
+  grid-column: 1 !important;
+  grid-row: 2 / span 2 !important;
+}
+html.bfm-video-page .video-container-v1 .up-panel-container {
+  grid-column: 2 !important;
+  grid-row: 2 !important;
+}
+html.bfm-video-page .video-container-v1 .video-pod-above-modules {
+  grid-column: 2 !important;
+  grid-row: 3 !important;
+}
+
+/* 搜索页 */
+html.bfm-search-page #bili-header-container {
+  display: none !important;
+}
+html.bfm-search-page .search-panel-popover,
+html.bfm-search-page .search-panel,
+html.bfm-search-page .trending,
+html.bfm-search-page .trendings-double,
+html.bfm-search-page .search-header,
+html.bfm-search-page .search-input-container {
+  display: none !important;
+}
+/* 入口页整块原始落地页直接不渲染 */
+html.bfm-search-entry #app {
+  display: none !important;
+}
+/* 结果页固定搜索条的高度避让 */
+body.bfm-search-padded {
+  padding-top: 64px !important;
+}
+
+/* ---- 拦截判决前的预遮挡:判决异步往返期间,原内容不渲染、视频不播放 ----
+   PermissionOrchestrator 拿到判决后移除标记;放行时恢复被暂停的视频。 */
+html.bfm-video-page.bfm-pending .video-container-v1 {
+  visibility: hidden !important;
+}
+
+/* ---- 主页重定向决策前的预遮挡:redirect 开启时不渲染原首页 ----
+   决定留在原首页时内容脚本补 bfm-homepage-keep 立即恢复显示。 */
+html.bfm-homepage:not(.bfm-homepage-keep) body {
+  visibility: hidden !important;
 }

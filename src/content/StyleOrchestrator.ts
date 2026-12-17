@@ -97,6 +97,8 @@ export class StyleOrchestrator {
     try {
       const config = await this.permissionChecker.getFullConfig();
       if (!config?.homepageSimplification?.redirectToSearch) {
+        // 决定留在原首页:立即解除预遮挡
+        document.documentElement.classList.add('bfm-homepage-keep');
         return;
       }
 

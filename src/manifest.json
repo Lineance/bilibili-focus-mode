@@ -24,6 +24,7 @@
         "https://*.bilibili.com/*"
       ],
       "js": ["src/content/index.tsx"],
+      "css": ["src/content/purify.css"],
       "run_at": "document_start"
     }
   ],

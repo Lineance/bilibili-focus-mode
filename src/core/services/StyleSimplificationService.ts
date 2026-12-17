@@ -45,7 +45,8 @@ export class StyleSimplificationService {
   private globalCSSGenerator = new GlobalCSSGenerator();
 
   isVideoPlayerPage(): boolean {
-    return window.location.pathname.startsWith('/video/');
+    const pathname = window.location.pathname;
+    return pathname.startsWith('/video/') || pathname.startsWith('/bangumi/play/');
   }
 
   isHomepage(): boolean {

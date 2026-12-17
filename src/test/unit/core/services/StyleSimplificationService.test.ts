@@ -17,6 +17,20 @@ describe('StyleSimplificationService', () => {
       expect(service.isVideoPlayerPage()).toBe(true);
     });
 
+    it('should return true for bangumi play pages', () => {
+      Object.defineProperty(window, 'location', {
+        value: { pathname: '/bangumi/play/ep96644' },
+        writable: true,
+      });
+      expect(service.isVideoPlayerPage()).toBe(true);
+
+      Object.defineProperty(window, 'location', {
+        value: { pathname: '/bangumi/play/ss12345' },
+        writable: true,
+      });
+      expect(service.isVideoPlayerPage()).toBe(true);
+    });
+
     it('should return false for non-video pages', () => {
       Object.defineProperty(window, 'location', {
         value: { pathname: '/' },
