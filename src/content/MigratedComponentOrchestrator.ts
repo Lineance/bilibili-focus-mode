@@ -20,12 +20,15 @@ export class MigratedComponentOrchestrator {
   private playerHeightObserver: ResizeObserver | null = null;
   private playerHeightRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private syncedPlayer: Element | null = null;
+  private darkModeQuery: MediaQueryList | null = null;
+  private darkModeListener: ((e: MediaQueryListEvent) => void) | null = null;
 
   constructor(private styleInjector: StyleInjector) {}
 
   applyAppearance(config: AppearanceEnhancementConfig): void {
     if (!config.enabled) {
       this.styleInjector.removeNamed('appearance-enhancement');
+      this.stopAutoDarkMode();
       return;
     }
 
@@ -36,6 +39,42 @@ export class MigratedComponentOrchestrator {
     } else {
       this.styleInjector.removeNamed('appearance-enhancement');
     }
+
+    if (config.autoDarkMode) {
+      this.startAutoDarkMode();
+    } else {
+      this.stopAutoDarkMode();
+    }
+  }
+
+  /**
+   * 跟随系统深色偏好,驱动 B 站原生深色开关(html[data-dark="true"])。
+   * 属性由扩展设置/移除,用户在 B 站手动切换会被下一次同步覆盖——这正是
+   * "自动"的语义;关闭本选项后恢复 B 站自己的偏好。
+   */
+  private startAutoDarkMode(): void {
+    if (this.darkModeQuery) return;
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = (): void => {
+      if (query.matches) {
+        document.documentElement.setAttribute('data-dark', 'true');
+      } else {
+        document.documentElement.removeAttribute('data-dark');
+      }
+    };
+    apply();
+    this.darkModeQuery = query;
+    this.darkModeListener = apply;
+    query.addEventListener('change', apply);
+  }
+
+  private stopAutoDarkMode(): void {
+    if (this.darkModeQuery && this.darkModeListener) {
+      this.darkModeQuery.removeEventListener('change', this.darkModeListener);
+    }
+    this.darkModeQuery = null;
+    this.darkModeListener = null;
+    document.documentElement.removeAttribute('data-dark');
   }
 
   applyLiveEnhancement(config: LiveEnhancementConfig): void {

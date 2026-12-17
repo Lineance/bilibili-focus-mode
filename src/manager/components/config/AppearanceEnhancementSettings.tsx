@@ -31,6 +31,17 @@ export function AppearanceEnhancementSettings({ config, updateConfig }: Appearan
 
         {config.appearanceEnhancement.enabled && (
           <div className="ml-6 space-y-3">
+            {/* 自动深色模式 */}
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={config.appearanceEnhancement.autoDarkMode}
+                onChange={(e) => updateAppearanceEnhancement({ autoDarkMode: e.target.checked })}
+                className="w-4 h-4 rounded"
+              />
+              <span>自动深色模式（跟随系统，使用 B 站原生深色）</span>
+            </label>
+
             {/* 细滚动条 */}
             <label className="flex items-center gap-2">
               <input

@@ -221,6 +221,17 @@ pub fn identity_ready(directory: &Path) -> bool {
         .is_some_and(|value| same_command(&value, &expected_command(directory)))
         && shortcut(directory).is_ok_and(|path| path.is_file())
 }
+
+/// Windows keeps per-app toast toggles under Notifications\Settings; keys left
+/// with an empty/absent Enabled flag can make new-app banners silent. Pin the
+/// guard's own entry to enabled so connection-loss toasts always surface.
+pub fn ensure_toasts_enabled(directory: &Path) -> io::Result<()> {
+    let key = format!(
+        r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{}",
+        app_id(directory)
+    );
+    crate::registry::write_dword(&key, "Enabled", 1, crate::registry::VIEW64)
+}
 pub fn remove_identity(directory: &Path) -> io::Result<()> {
     if registry::read(&identity_key(directory), "DataDirectory", VIEW64)?.as_deref()
         == Some(&owner(directory))

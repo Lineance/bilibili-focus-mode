@@ -190,13 +190,15 @@ fn watch_exited(watch: &Watch) -> bool {
 }
 
 fn notify_lost(directory: &Path) {
+    eprintln!("[LiteGuard] connection lost beyond the grace window; submitting reminder toast");
     let notice = Notice {
         kind: NoticeKind::Lost,
         title: "Bilibili 专注守护".into(),
         body: "专注扩展连接已断开：扩展可能被禁用、卸载或通信超时。重新启用扩展即可恢复提醒。".into(),
     };
-    if let Err(error) = notifications::show(directory, &notice) {
-        eprintln!("[LiteGuard] notification failed: {error}");
+    match notifications::show(directory, &notice) {
+        Ok(()) => eprintln!("[LiteGuard] reminder toast submitted to Windows"),
+        Err(error) => eprintln!("[LiteGuard] notification failed: {error}"),
     }
 }
 
@@ -341,6 +343,10 @@ pub fn run(directory: &Path) -> io::Result<()> {
     // A logon entry would resurrect the standard guard to fight over this pipe;
     // lite is spawned by the host on demand and owns no registry state.
     let _ = crate::install::autostart(directory, false);
+    // 首次来自新应用的 toast 可能被 Windows 静默吞掉,显式钉住通知开关
+    if let Err(error) = notifications::ensure_toasts_enabled(directory) {
+        eprintln!("[LiteGuard] cannot pin toast setting: {error}");
+    }
 
     let stop = Arc::new(AtomicBool::new(false));
     let status = Arc::new(Mutex::new(Value::Null));

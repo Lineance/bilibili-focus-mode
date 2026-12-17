@@ -83,10 +83,25 @@ pub fn read(key: &str, value: &str, view: u32) -> io::Result<Option<String>> {
 }
 
 pub fn write(key: &str, value: &str, text: &str, view: u32) -> io::Result<()> {
+    // REG_SZ 的字节载荷是 UTF-16(含结尾 NUL),与 wide() 的产出一致
+    let data = wide(text);
+    let mut bytes = Vec::with_capacity(data.len() * 2);
+    for unit in data {
+        bytes.extend_from_slice(&unit.to_ne_bytes());
+    }
+    write_raw(key, value, REG_SZ, &bytes, view)
+}
+
+/// Notification settings (and similar Windows toggles) store DWORD flags; a
+/// REG_SZ there is ignored and Windows falls back to per-user defaults.
+pub fn write_dword(key: &str, value: &str, data: u32, view: u32) -> io::Result<()> {
+    write_raw(key, value, REG_DWORD, &data.to_ne_bytes(), view)
+}
+
+fn write_raw(key: &str, value: &str, kind: REG_VALUE_TYPE, bytes: &[u8], view: u32) -> io::Result<()> {
     let mut handle = null_mut();
     let key = wide(key);
     let value = wide(value);
-    let data = wide(text);
     let code = unsafe {
         RegCreateKeyExW(
             HKEY_CURRENT_USER,
@@ -109,9 +124,9 @@ pub fn write(key: &str, value: &str, text: &str, view: u32) -> io::Result<()> {
             handle.0,
             value.as_ptr(),
             0,
-            REG_SZ,
-            data.as_ptr().cast(),
-            (data.len() * 2) as u32,
+            kind,
+            bytes.as_ptr().cast(),
+            bytes.len() as u32,
         )
     };
     if code != 0 {

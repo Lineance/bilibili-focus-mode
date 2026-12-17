@@ -94,6 +94,7 @@ export const DEFAULT_CONFIG: ExtensionConfig = {
   // Appearance Enhancement (migrated from Bilibili-Evolved)
   appearanceEnhancement: {
     enabled: false,
+    autoDarkMode: false,
     elegantScrollbar: false,
     hideTrendingSearch: false,
     hideUserCard: false,

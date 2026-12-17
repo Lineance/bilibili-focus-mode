@@ -240,6 +240,7 @@ export interface VisualDecayState {
 /** 外观增强配置 */
 export interface AppearanceEnhancementConfig {
   enabled: boolean;
+  autoDarkMode: boolean;
   elegantScrollbar: boolean;
   hideTrendingSearch: boolean;
   hideUserCard: boolean;
