@@ -149,8 +149,8 @@ export class PermissionOrchestrator {
         () => this.blockOverlayManager.openManagerPage(),
         handleDailyBypass
       );
-      // 遮罩已在 DOM,内容可以安全显示(被遮罩完全覆盖)
-      this.clearPendingBlock();
+      // 保持 pending:内容隐藏 + 持续暂停,禁止 B 站在遮罩背后自动播放。
+      // 每日豁免后 checkPermission 会重新走放行分支并解除。
     } else {
       logger.debug('Content', 'Permission granted, removing block');
       this.clearPendingBlock();
