@@ -25,8 +25,8 @@ export class MigratedComponentOrchestrator {
 
   constructor(private styleInjector: StyleInjector) {}
 
-  applyAppearance(config: AppearanceEnhancementConfig): void {
-    if (!config.enabled) {
+  applyAppearance(config: AppearanceEnhancementConfig | undefined): void {
+    if (!config?.enabled) {
       this.styleInjector.removeNamed('appearance-enhancement');
       this.stopAutoDarkMode();
       return;

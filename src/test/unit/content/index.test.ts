@@ -50,6 +50,12 @@ describe('Content Script', () => {
     // Mock window.alert
     vi.stubGlobal('alert', vi.fn());
 
+    // 合集检测的 view API 请求必须离线确定化:无 ugc_season → 保持 BV 身份
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ code: 0, data: { bvid: 'BV1xx411c7mD' } }),
+    })));
+
     // Default storage mock
     mockStorageLocalGet.mockResolvedValue({});
   });

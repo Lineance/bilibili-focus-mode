@@ -2,7 +2,123 @@ import { BILIBILI_CDN_LIVE_COVER, TITLE_MAX_LENGTH } from '@core/constants';
 import type { VideoMetadata } from '@core/types';
 import { logger } from '@core/utils/logger';
 
+export interface BangumiSeasonInfo {
+  season_id?: number;
+  title?: string;
+  cover?: string;
+  episodes?: Array<{ id?: number; title?: string; cover?: string }>;
+}
+
+/** 季级身份与标题:合集检测开启 → 整季(SS_),关闭 → 单集(EP_)。 */
+export function bangumiMetadataFromSeason(
+  season: BangumiSeasonInfo,
+  epId: string | null,
+  collectionDetectionEnabled: boolean,
+): VideoMetadata | null {
+  if (!season.season_id) return null;
+  const useSeason = collectionDetectionEnabled || !epId;
+  const bvid = useSeason ? `SS_${season.season_id}` : `EP_${epId}`;
+  const episode = epId
+    ? season.episodes?.find((item) => String(item.id) === epId)
+    : undefined;
+  let title = (useSeason ? season.title : episode?.title) || '';
+  if (!title) {
+    // 番剧页 document.title 兼容两种尾巴:"<标题> - 哔哩哔哩" 与 "-番剧-全集-高清正版在线观看-bilibili"
+    title = document.title
+      .replace(/-番剧.*$/, '')
+      .replace(/\s*-\s*(?:哔哩哔哩|bilibili).*$/i, '')
+      .trim();
+  }
+  if (!title) title = 'Unknown';
+  const cover = (useSeason ? season.cover : episode?.cover) || season.cover || '';
+  return {
+    bvid,
+    title: title.slice(0, TITLE_MAX_LENGTH),
+    uploader: '番剧',
+    coverUrl: cover,
+    tag: 'ENTERTAINMENT',
+    addedAt: Date.now(),
+  };
+}
+
+export interface UgcSeasonInfo {
+  id?: number;
+  title?: string;
+  mid?: number;
+  cover?: string;
+}
+
+/** ugc_season 命中 → 合集级身份 SID_<sid>_<mid>,标题/封面取合集元数据。 */
+export function videoCollectionMetadataFromApi(
+  data: { bvid?: string; pic?: string; ugc_season?: UgcSeasonInfo },
+  collectionDetectionEnabled: boolean,
+): VideoMetadata | null {
+  const season = data.ugc_season;
+  if (!collectionDetectionEnabled || !season?.id || !season.mid) return null;
+  return {
+    bvid: `SID_${season.id}_${season.mid}`,
+    title: (season.title || 'Unknown').slice(0, TITLE_MAX_LENGTH),
+    uploader: '合集',
+    coverUrl: season.cover || data.pic || '',
+    tag: 'ENTERTAINMENT',
+    addedAt: Date.now(),
+  };
+}
+
 export class VideoMetadataExtractor {
+  /** 番剧播放页(ep/ss) */
+  isBangumiPage(): boolean {
+    return /\/bangumi\/play\/(?:ep|ss)\d+/.test(window.location.pathname);
+  }
+
+  private collectionCache = new Map<string, VideoMetadata | null>();
+  private bangumiSeasonCache = new Map<string, VideoMetadata | null>();
+
+  /**
+   * 普通视频合集检测:view API 的 ugc_season 命中时,身份为
+   * SID_<season_id>_<mid> —— 加入永久组一次,整个合集自动放行。
+   * 无合集/关闭合集检测时返回 null(保持 BV 单视频身份)。
+   */
+  async resolveVideoCollectionMetadataWithRetry(
+    bvid: string,
+    collectionDetectionEnabled: boolean,
+    maxRetries = 2,
+    delay = 500,
+  ): Promise<VideoMetadata | null> {
+    if (!collectionDetectionEnabled || !bvid.startsWith('BV')) return null;
+    if (this.collectionCache.has(bvid)) {
+      return this.collectionCache.get(bvid) ?? null;
+    }
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        // tsconfig lib 低于 es2024,Promise.withResolvers 不可用
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      }
+      try {
+        const response = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${bvid}`, {
+          credentials: 'omit',
+        });
+        const body = (await response.json()) as {
+          code?: number;
+          data?: { bvid?: string; pic?: string; ugc_season?: UgcSeasonInfo };
+        };
+        const data = body?.data;
+        // code 0 即最终答案:无合集也立即缓存 null 并返回,不进重试
+        if (body?.code === 0) {
+          const metadata = videoCollectionMetadataFromApi(data ?? {}, collectionDetectionEnabled);
+          this.collectionCache.set(bvid, metadata);
+          if (metadata) return metadata;
+          return null;
+        }
+        logger.debug('Content', 'Video view api returned no result:', body?.code);
+      } catch (error) {
+        logger.debug('Content', 'Video view api failed:', error);
+      }
+    }
+    return null;
+  }
+
   /**
    * Extract video metadata from page. Bangumi play pages get a synthetic id
    * (EP_/SS_, same convention as LIVE_) so permission checks and debt tracking
@@ -29,9 +145,10 @@ export class VideoMetadataExtractor {
 
     let titleText = titleEl?.textContent?.trim().slice(0, TITLE_MAX_LENGTH) || '';
     if (!titleText) {
-      // 番剧页兜底:document.title 形如 "<标题> - 哔哩哔哩"
+      // 番剧页兜底:document.title 形如 "<标题>第1集-番剧-全集-高清正版在线观看-bilibili-哔哩哔哩"
       titleText = document.title
-        .replace(/ - (?:哔哩哔哩|bilibili)\s*$/, '')
+        .replace(/-番剧.*$/, '')
+        .replace(/\s*-\s*(?:哔哩哔哩|bilibili).*$/i, '')
         .trim()
         .slice(0, TITLE_MAX_LENGTH);
     }
@@ -55,6 +172,58 @@ export class VideoMetadataExtractor {
       tag: 'ENTERTAINMENT',
       addedAt: Date.now(),
     };
+  }
+
+  /**
+   * 番剧合集检测:把播放页解析到"季"(season)级别。开启合集检测时,身份为
+   * SS_<season_id> —— 加入永久组一次,整季自动放行;关闭时保持 EP_<id> 单集。
+   * API 不可达时退回 URL 身份(单集),保护不缺席。
+   */
+  async extractBangumiMetadataWithRetry(
+    collectionDetectionEnabled: boolean,
+    maxRetries = 5,
+    delay = 1000,
+  ): Promise<VideoMetadata | null> {
+    const pathname = window.location.pathname;
+    const epMatch = pathname.match(/\/bangumi\/play\/ep(\d+)/);
+    const ssMatch = pathname.match(/\/bangumi\/play\/ss(\d+)/);
+    if (!epMatch && !ssMatch) return null;
+
+    const cacheKey = `${epMatch?.[1] ?? ''}|${ssMatch?.[1] ?? ''}`;
+    if (this.bangumiSeasonCache.has(cacheKey)) {
+      return this.bangumiSeasonCache.get(cacheKey) ?? null;
+    }
+
+    // 总时限 5s:API 挂起时预遮挡不能无限期拖着页面
+    const deadline = Date.now() + 5000;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        if (Date.now() >= deadline) break;
+        // tsconfig lib 低于 es2024,Promise.withResolvers 不可用
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      }
+      try {
+        const query = epMatch ? `ep_id=${epMatch[1]}` : `season_id=${ssMatch![1]}`;
+        const response = await fetch(`https://api.bilibili.com/pgc/view/web/season?${query}`, {
+          credentials: 'omit',
+        });
+        const body = (await response.json()) as { code?: number; result?: BangumiSeasonInfo };
+        const result = body?.result;
+        if (body?.code === 0 && result?.season_id) {
+          const metadata = bangumiMetadataFromSeason(result, epMatch?.[1] ?? null, collectionDetectionEnabled);
+          this.bangumiSeasonCache.set(cacheKey, metadata);
+          return metadata;
+        }
+        logger.debug('Content', 'Bangumi season api returned no result:', body?.code);
+      } catch (error) {
+        logger.debug('Content', 'Bangumi season api failed:', error);
+      }
+    }
+
+    logger.warn('Content', 'Bangumi season api unreachable; falling back to episode identity');
+    const fallback = this.extractVideoMetadata(collectionDetectionEnabled);
+    this.bangumiSeasonCache.set(cacheKey, fallback);
+    return fallback;
   }
 
   /**

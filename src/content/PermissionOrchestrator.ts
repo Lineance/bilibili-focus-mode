@@ -73,6 +73,29 @@ export class PermissionOrchestrator {
 
     let metadata = this.metadataExtractor.extractVideoMetadata(configForExtraction.collectionDetectionEnabled);
 
+    if (this.metadataExtractor.isBangumiPage()) {
+      logger.debug('Content', 'Extracting bangumi season metadata with retry...');
+      const seasonMetadata = await this.metadataExtractor.extractBangumiMetadataWithRetry(
+        configForExtraction.collectionDetectionEnabled,
+        10,
+        MS_PER_SECOND,
+      );
+      if (seasonMetadata) metadata = seasonMetadata;
+    } else if (metadata) {
+      // 普通视频合集检测:ugc_season 命中 → 合集级身份(整合集一个永久项)。
+      // 解析限时 1.5s,API 卡死不得拖住拦截判决。
+      const resolution = this.metadataExtractor.resolveVideoCollectionMetadataWithRetry(
+        metadata.bvid,
+        configForExtraction.collectionDetectionEnabled,
+      );
+      const capped = Promise.race([
+        resolution,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+      const collectionMetadata = await capped;
+      if (collectionMetadata) metadata = collectionMetadata;
+    }
+
     if (!metadata && this.metadataExtractor.isLivePage()) {
       logger.debug('Content', 'Extracting live metadata with retry...');
       metadata = await this.metadataExtractor.extractLiveMetadataWithRetry(10, MS_PER_SECOND);
