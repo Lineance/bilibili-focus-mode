@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import { BILIBILI_SEARCH_URL } from '@core/constants';
-import './SearchBox.css';
+// 搜索条样式在 purify.css(静态 document_start 注入),组件不再单独引样式
 
 interface SearchBoxProps {
   keyword?: string;
