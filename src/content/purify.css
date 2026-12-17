@@ -60,34 +60,27 @@ html.bfm-video-page .video-tag-container,
 html.bfm-video-page .video-resource-list {
   display: none !important;
 }
-/* 合集/多P面板提到播放器上方,宽度与播放器一致 */
-html.bfm-video-page .video-container-v1 {
-  display: grid !important;
-  grid-template-columns: minmax(0, 1fr) 350px !important;
-  grid-template-rows: auto auto 1fr !important;
+/* 合集/多P面板保持 B 站原生右栏布局:高度由播放器区域自然约束,不做额外调整 */
+/* 播放器增强开启时:合集面板置顶、高度与播放器对齐(变量由内容脚本按播放器
+   实际高度同步),宽度铺满右栏;分 P 列表在面板内部滚动。 */
+html.bfm-video-page.bfm-player-enhanced .right-container-inner {
+  display: flex !important;
+  flex-direction: column !important;
 }
-html.bfm-video-page .video-container-v1 .right-container,
-html.bfm-video-page .video-container-v1 .right-container-inner,
-html.bfm-video-page .video-container-v1 .rcmd-tab {
-  display: contents !important;
+html.bfm-video-page.bfm-player-enhanced .right-container-inner .rcmd-tab {
+  order: -1 !important;
+  flex: 0 0 auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  height: var(--bfm-player-height, 480px) !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
 }
-html.bfm-video-page .video-container-v1 .video-pod {
-  grid-column: 1 / -1 !important;
-  grid-row: 1 !important;
-  max-height: 44vh !important;
+html.bfm-video-page.bfm-player-enhanced .right-container-inner .video-pod {
+  flex: 1 !important;
+  min-height: 0 !important;
+  height: auto !important;
   overflow-y: auto !important;
-}
-html.bfm-video-page .video-container-v1 .left-container {
-  grid-column: 1 !important;
-  grid-row: 2 / span 2 !important;
-}
-html.bfm-video-page .video-container-v1 .up-panel-container {
-  grid-column: 2 !important;
-  grid-row: 2 !important;
-}
-html.bfm-video-page .video-container-v1 .video-pod-above-modules {
-  grid-column: 2 !important;
-  grid-row: 3 !important;
 }
 
 /* 搜索页 */

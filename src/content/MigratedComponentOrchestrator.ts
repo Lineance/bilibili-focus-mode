@@ -17,6 +17,9 @@ export class MigratedComponentOrchestrator {
   private maskPanelObserver: MutationObserver | null = null;
   private speedController = new SpeedController();
   private autoWideTimer: ReturnType<typeof setTimeout> | null = null;
+  private playerHeightObserver: ResizeObserver | null = null;
+  private playerHeightRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private syncedPlayer: Element | null = null;
 
   constructor(private styleInjector: StyleInjector) {}
 
@@ -74,8 +77,76 @@ export class MigratedComponentOrchestrator {
     }
 
     this.startAutoWideScreen();
+    this.startPlayerHeightSync();
 
     logger.debug('MigratedOrchestrator', 'Video player enhancement applied:', config);
+  }
+
+  /**
+   * 把播放器实际高度同步到 --bfm-player-height,静态 CSS 用它把合集面板的
+   * 高度与播放器对齐(顶边同右栏起点、底边同播放器底边)。
+   */
+  private startPlayerHeightSync(): void {
+    document.documentElement.classList.add('bfm-player-enhanced');
+    const player =
+      document.querySelector('.bpx-player-primary-area') ||
+      document.querySelector('.bpx-player-container');
+    if (!player) {
+      // 播放器未挂载:轮询等待(已有等待继续,避免重复轮询)
+      if (!this.playerHeightRetryTimer && !this.playerHeightObserver) {
+        let tries = 0;
+        const attach = (): void => {
+          const found =
+            document.querySelector('.bpx-player-primary-area') ||
+            document.querySelector('.bpx-player-container');
+          if (found) {
+            this.playerHeightRetryTimer = null;
+            this.startPlayerHeightSync();
+            return;
+          }
+          if (++tries < 30) {
+            this.playerHeightRetryTimer = setTimeout(attach, 1000);
+          } else {
+            this.playerHeightRetryTimer = null;
+          }
+        };
+        this.playerHeightRetryTimer = setTimeout(attach, 1000);
+      }
+      return;
+    }
+
+    if (this.playerHeightObserver && this.syncedPlayer !== player) {
+      // SPA 换视频:观察节点更换
+      this.playerHeightObserver.disconnect();
+      this.playerHeightObserver = null;
+    }
+    if (!this.playerHeightObserver) {
+      this.syncedPlayer = player;
+      this.playerHeightObserver = new ResizeObserver(() => this.syncPlayerHeight(player));
+      this.playerHeightObserver.observe(player);
+    }
+    this.syncPlayerHeight(player);
+  }
+
+  private syncPlayerHeight(player: Element): void {
+    const height = player.getBoundingClientRect().height;
+    if (height > 0) {
+      document.documentElement.style.setProperty('--bfm-player-height', `${Math.round(height)}px`);
+    }
+  }
+
+  private stopPlayerHeightSync(): void {
+    if (this.playerHeightRetryTimer) {
+      clearTimeout(this.playerHeightRetryTimer);
+      this.playerHeightRetryTimer = null;
+    }
+    if (this.playerHeightObserver) {
+      this.playerHeightObserver.disconnect();
+      this.playerHeightObserver = null;
+    }
+    this.syncedPlayer = null;
+    document.documentElement.classList.remove('bfm-player-enhanced');
+    document.documentElement.style.removeProperty('--bfm-player-height');
   }
 
   /**
@@ -146,6 +217,7 @@ export class MigratedComponentOrchestrator {
       clearTimeout(this.autoWideTimer);
       this.autoWideTimer = null;
     }
+    this.stopPlayerHeightSync();
     this.speedController.disable();
   }
 }
