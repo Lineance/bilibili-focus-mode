@@ -67,8 +67,14 @@ html.bfm-video-page.bfm-player-enhanced .right-container-inner {
   display: flex !important;
   flex-direction: column !important;
 }
+html.bfm-video-page.bfm-player-enhanced .right-container-inner .up-panel-container {
+  order: 0 !important;
+}
+html.bfm-video-page.bfm-player-enhanced .right-container-inner .video-pod-above-modules {
+  order: 2 !important;
+}
 html.bfm-video-page.bfm-player-enhanced .right-container-inner .rcmd-tab {
-  order: -1 !important;
+  order: 1 !important;
   flex: 0 0 auto !important;
   display: flex !important;
   flex-direction: column !important;
