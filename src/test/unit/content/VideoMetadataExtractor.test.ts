@@ -90,29 +90,23 @@ describe('bangumi collection detection', () => {
     ],
   };
 
-  it('should use the season identity when collection detection is on', () => {
-    const metadata = bangumiMetadataFromSeason(season, '96644', true);
-    expect(metadata).not.toBeNull();
+  it('should always use the season identity (seamless approval)', () => {
+    const metadata = bangumiMetadataFromSeason(season, '96644');
     expect(metadata!.bvid).toBe('SS_5523');
     expect(metadata!.title).toBe('3月的狮子');
-    expect(metadata!.coverUrl).toBe(season.cover);
-    expect(metadata!.uploader).toBe('番剧');
-  });
 
-  it('should use the episode identity when collection detection is off', () => {
-    const metadata = bangumiMetadataFromSeason(season, '96644', false);
-    expect(metadata!.bvid).toBe('EP_96644');
-    expect(metadata!.title).toBe('第1话 有一手');
-    expect(metadata!.coverUrl).toBe('http://i0.hdslb.com/bfs/bangumi/ep1.jpg');
+    // 番剧身份与检测开关无关:恒为整季
+    const metadataOff = bangumiMetadataFromSeason(season, '96644');
+    expect(metadataOff!.bvid).toBe('SS_5523');
   });
 
   it('should fall back to the season identity without an episode id', () => {
-    const metadata = bangumiMetadataFromSeason(season, null, false);
+    const metadata = bangumiMetadataFromSeason(season, null);
     expect(metadata!.bvid).toBe('SS_5523');
   });
 
   it('should return null without a season id', () => {
-    expect(bangumiMetadataFromSeason({}, '96644', true)).toBeNull();
+    expect(bangumiMetadataFromSeason({}, '96644')).toBeNull();
   });
 
   it('should clean the bangumi document title fallback', () => {

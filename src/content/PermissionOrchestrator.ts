@@ -76,7 +76,6 @@ export class PermissionOrchestrator {
     if (this.metadataExtractor.isBangumiPage()) {
       logger.debug('Content', 'Extracting bangumi season metadata with retry...');
       const seasonMetadata = await this.metadataExtractor.extractBangumiMetadataWithRetry(
-        configForExtraction.collectionDetectionEnabled,
         10,
         MS_PER_SECOND,
       );

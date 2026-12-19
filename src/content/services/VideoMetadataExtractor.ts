@@ -9,19 +9,14 @@ export interface BangumiSeasonInfo {
   episodes?: Array<{ id?: number; title?: string; cover?: string }>;
 }
 
-/** 季级身份与标题:合集检测开启 → 整季(SS_),关闭 → 单集(EP_)。 */
+/** 季级身份:番剧一律 SS_<season_id>(加入永久 = 整季放行,无感化)。 */
 export function bangumiMetadataFromSeason(
   season: BangumiSeasonInfo,
-  epId: string | null,
-  collectionDetectionEnabled: boolean,
+  _epId: string | null,
 ): VideoMetadata | null {
   if (!season.season_id) return null;
-  const useSeason = collectionDetectionEnabled || !epId;
-  const bvid = useSeason ? `SS_${season.season_id}` : `EP_${epId}`;
-  const episode = epId
-    ? season.episodes?.find((item) => String(item.id) === epId)
-    : undefined;
-  let title = (useSeason ? season.title : episode?.title) || '';
+  const bvid = `SS_${season.season_id}`;
+  let title = season.title || '';
   if (!title) {
     // 番剧页 document.title 兼容两种尾巴:"<标题> - 哔哩哔哩" 与 "-番剧-全集-高清正版在线观看-bilibili"
     title = document.title
@@ -30,12 +25,11 @@ export function bangumiMetadataFromSeason(
       .trim();
   }
   if (!title) title = 'Unknown';
-  const cover = (useSeason ? season.cover : episode?.cover) || season.cover || '';
   return {
     bvid,
     title: title.slice(0, TITLE_MAX_LENGTH),
     uploader: '番剧',
-    coverUrl: cover,
+    coverUrl: season.cover || '',
     tag: 'ENTERTAINMENT',
     addedAt: Date.now(),
   };
@@ -175,12 +169,11 @@ export class VideoMetadataExtractor {
   }
 
   /**
-   * 番剧合集检测:把播放页解析到"季"(season)级别。开启合集检测时,身份为
-   * SS_<season_id> —— 加入永久组一次,整季自动放行;关闭时保持 EP_<id> 单集。
-   * API 不可达时退回 URL 身份(单集),保护不缺席。
+   * 番剧合集检测:把播放页解析到"季"(season)级别,身份恒为 SS_<season_id>
+   * —— 加入永久组一次,整季自动放行(无感化)。API 不可达时退回 URL 身份
+   * (单集),保护不缺席。
    */
   async extractBangumiMetadataWithRetry(
-    collectionDetectionEnabled: boolean,
     maxRetries = 5,
     delay = 1000,
   ): Promise<VideoMetadata | null> {
@@ -210,7 +203,7 @@ export class VideoMetadataExtractor {
         const body = (await response.json()) as { code?: number; result?: BangumiSeasonInfo };
         const result = body?.result;
         if (body?.code === 0 && result?.season_id) {
-          const metadata = bangumiMetadataFromSeason(result, epMatch?.[1] ?? null, collectionDetectionEnabled);
+          const metadata = bangumiMetadataFromSeason(result, epMatch?.[1] ?? null);
           this.bangumiSeasonCache.set(cacheKey, metadata);
           return metadata;
         }
@@ -221,7 +214,7 @@ export class VideoMetadataExtractor {
     }
 
     logger.warn('Content', 'Bangumi season api unreachable; falling back to episode identity');
-    const fallback = this.extractVideoMetadata(collectionDetectionEnabled);
+    const fallback = this.extractVideoMetadata(false);
     this.bangumiSeasonCache.set(cacheKey, fallback);
     return fallback;
   }
