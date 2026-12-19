@@ -51,4 +51,9 @@ export interface ProtocolMap {
     req: {};
     res: { success: boolean; tabId?: number; error?: string };
   };
+  /** 由 host 直接执行:终止登记的浏览器进程树(保护模式 + 守护不可用时的 fail-closed) */
+  'close-chrome': {
+    req: {};
+    res: { closed: boolean; pids?: number[]; error?: string };
+  };
 }

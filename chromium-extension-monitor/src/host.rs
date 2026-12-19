@@ -112,13 +112,26 @@ pub fn run(directory: &Path, args: &[String]) -> io::Result<()> {
             }
         }
     });
+    let worker_config = config.clone();
     thread::spawn(move || {
         for message in pending {
+            // close-chrome 由 host 直接执行(不经 watchdog):保护模式下守护
+            // 不可用时的 fail-closed 动作,必须独立可用。
+            if message.kind == "close-chrome" {
+                let result = (|| -> io::Result<serde_json::Value> {
+                    let association = crate::daemon::association(std::process::id(), &worker_config)?;
+                    let pids = crate::windows_runtime::terminate(&association, &worker_config.target)?;
+                    Ok(json!({ "closed": true, "pids": pids }))
+                })();
+                match result {
+                    Ok(payload) => eprintln!("[NativeHost] close-chrome executed: {payload}"),
+                    Err(error) => eprintln!("[NativeHost] close-chrome failed: {error}"),
+                }
+                // 登记的浏览器进程树正在终止;host 随之退出
+                std::process::exit(0);
+            }
             let response = (|| -> io::Result<Option<Message>> {
-                write_frame(
-                    &mut pipe,
-                    &json!({"operation":"native","origin":origin,"message":message}),
-                )?;
+                write_frame(&mut pipe, &json!({"operation":"native","origin":origin,"message":message}))?;
                 read_frame::<Message>(&mut pipe)
             })();
             let done = !matches!(&response, Ok(Some(_)));
