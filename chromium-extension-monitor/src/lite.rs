@@ -55,6 +55,8 @@ const IDLE_EXIT_MS: u64 = 10 * 60 * 1000;
 const POLL_MS: u64 = 2000;
 /// How long a session may stay silent before the loss notification fires.
 const NOTIFY_GRACE_MS: u64 = 45_000;
+/// 提醒后的强制关闭宽限:期间重新启用扩展即取消。
+const CLOSE_DELAY_MS: u64 = 30_000;
 
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -70,6 +72,7 @@ struct State {
     session: Option<String>,
     last_heartbeat: u64,
     incident: bool,
+    close_deadline: Option<u64>,
     watch: Option<Watch>,
 }
 
@@ -80,6 +83,7 @@ impl State {
             session: None,
             last_heartbeat: 0,
             incident: false,
+            close_deadline: None,
             watch: None,
         }
     }
@@ -152,6 +156,7 @@ fn snapshot(state: &State, timeout_ms: u64, now: u64) -> Value {
         } else {
             None
         },
+        "closePending": state.close_deadline.is_some(),
         "reason": if incident { Some("connectionLost") } else { None },
         "armed": true,
         "strictMode": false,
@@ -414,6 +419,9 @@ pub fn run(directory: &Path) -> io::Result<()> {
         } else {
             started_at.saturating_add(IDLE_EXIT_MS)
         };
+        if let Some(cd) = state.close_deadline {
+            deadline = deadline.min(cd);
+        }
         let polling = matches!(state.watch, Some(Watch::Poll(_)));
         if polling {
             deadline = deadline.min(now.saturating_add(POLL_MS));
@@ -451,6 +459,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                         state.session = Some(session.clone());
                         state.last_heartbeat = windows_runtime::active_time()?;
                         state.incident = false;
+                        state.close_deadline = None;
                         Ok(Message::new(
                             "ready",
                             json!({"protocolVersion":PROTOCOL_VERSION,"watchdogReady":true,
@@ -468,6 +477,7 @@ pub fn run(directory: &Path) -> io::Result<()> {
                     if state.session.as_deref() == Some(session.as_str()) {
                         state.last_heartbeat = windows_runtime::active_time()?;
                         state.incident = false;
+                        state.close_deadline = None;
                     }
                     let payload = json!({"sessionId":session,"sequence":sequence,
                                           "monitor":snapshot(&state,timeout_ms,windows_runtime::active_time()?)});
@@ -501,6 +511,26 @@ pub fn run(directory: &Path) -> io::Result<()> {
             if !state.incident && now.saturating_sub(state.last_heartbeat) >= timeout_ms {
                 state.incident = true;
                 notify_lost(directory);
+                // 提醒后仍未恢复 → 宽限 30s 关闭浏览器,强制重新启用扩展
+                if config.close_on_loss {
+                    state.close_deadline = Some(now.saturating_add(CLOSE_DELAY_MS));
+                    eprintln!(
+                        "[LiteGuard] close scheduled in {CLOSE_DELAY_MS}ms unless the extension reconnects"
+                    );
+                }
+            }
+        }
+        // 提醒宽限到期仍未恢复:关闭浏览器强制重新启用扩展,守护随浏览器退出
+        if let Some(cd) = state.close_deadline {
+            if now >= cd {
+                match state.instance.clone() {
+                    Some(instance) => match crate::windows_runtime::terminate(&instance, &config.target) {
+                        Ok(pids) => eprintln!("[LiteGuard] browser closed to force re-enable: {pids:?}"),
+                        Err(error) => eprintln!("[LiteGuard] browser close failed: {error}"),
+                    },
+                    None => eprintln!("[LiteGuard] no browser instance to close"),
+                }
+                std::process::exit(0);
             }
         }
         let current = snapshot(&state, timeout_ms, now);

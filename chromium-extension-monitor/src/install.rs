@@ -151,6 +151,9 @@ pub fn install(directory: &Path, mut target: Target, login_start: bool) -> io::R
             .as_ref()
             .is_none_or(|config| config.arm_only_after_verified),
         strict_mode: existing.as_ref().is_none_or(|config| config.strict_mode),
+        close_on_loss: existing
+            .as_ref()
+            .is_none_or(|config| config.close_on_loss),
         watchdog_mode: existing
             .as_ref()
             .map(|config| config.watchdog_mode)
@@ -585,6 +588,7 @@ mod tests {
             enabled: true,
             arm_only_after_verified: true,
             strict_mode: false,
+            close_on_loss: false,
             watchdog_mode: crate::config::WatchdogMode::Standard,
             target: crate::config::Target {
                 browser_path: std::env::current_exe().unwrap(),

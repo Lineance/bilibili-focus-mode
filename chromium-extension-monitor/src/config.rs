@@ -37,6 +37,10 @@ impl Default for WatchdogMode {
     }
 }
 
+fn default_close_on_loss() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Timing {
@@ -75,6 +79,10 @@ pub struct Config {
     /// Hand-editing config.json becomes the only way to change `enabled`.
     #[serde(default)]
     pub strict_mode: bool,
+    /// 守护不可用场景(扩展被禁用等)的完整链路:提醒后仍无恢复 → 关闭浏览器
+    /// 强制重新启用扩展。lite 模式的核心强制手段。
+    #[serde(default = "default_close_on_loss")]
+    pub close_on_loss: bool,
     #[serde(default)]
     pub watchdog_mode: WatchdogMode,
     #[serde(default)]
@@ -150,6 +158,7 @@ mod tests {
             enabled: false,
             arm_only_after_verified: true,
             strict_mode: false,
+            close_on_loss: false,
             watchdog_mode: WatchdogMode::Standard,
             target: Target {
                 browser_path: std::env::current_exe().unwrap(),
