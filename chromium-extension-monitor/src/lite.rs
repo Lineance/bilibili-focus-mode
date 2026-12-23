@@ -40,7 +40,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0},
     System::Threading::{
-        CancelWaitableTimer, CreateEventW, CreateWaitableTimerW, GetExitCodeProcess, OpenProcess,
+        CreateEventW, CreateWaitableTimerW, GetExitCodeProcess, OpenProcess,
         SetEvent, SetWaitableTimer, WaitForMultipleObjects, PROCESS_QUERY_LIMITED_INFORMATION,
         INFINITE,
     },
@@ -415,7 +415,14 @@ pub fn run(directory: &Path) -> io::Result<()> {
     loop {
         let now = windows_runtime::active_time()?;
         let mut deadline = if state.instance.is_some() {
-            state.last_heartbeat.saturating_add(timeout_ms)
+            if state.incident {
+                // 失联已提醒:下一个事件就是强制关闭,过期的心跳 deadline 不再参与
+                state
+                    .close_deadline
+                    .unwrap_or_else(|| now.saturating_add(CLOSE_DELAY_MS))
+            } else {
+                state.last_heartbeat.saturating_add(timeout_ms)
+            }
         } else {
             started_at.saturating_add(IDLE_EXIT_MS)
         };
@@ -426,17 +433,13 @@ pub fn run(directory: &Path) -> io::Result<()> {
         if polling {
             deadline = deadline.min(now.saturating_add(POLL_MS));
         }
-        if deadline > now {
-            // SAFETY: valid timer handle; negative due time is relative 100ns.
-            let due = -((deadline - now).min(i64::MAX as u64 / 10_000) as i64) * 10_000;
-            unsafe {
-                SetWaitableTimer(timer.0, &due, 0, None, null_mut(), 0);
-            }
+        // 到期时间已过时 due=0 立即唤醒:取消计时器会让过期排程陷入无限等待
+        let due = if deadline > now {
+            -((deadline - now).min(i64::MAX as u64 / 10_000) as i64) * 10_000
         } else {
-            unsafe {
-                CancelWaitableTimer(timer.0);
-            }
-        }
+            0
+        };
+        unsafe { SetWaitableTimer(timer.0, &due, 0, None, null_mut(), 0) };
 
         let wait: [HANDLE; 2] = [wake.0, timer.0];
         unsafe { WaitForMultipleObjects(2, wait.as_ptr(), 0, INFINITE) };
