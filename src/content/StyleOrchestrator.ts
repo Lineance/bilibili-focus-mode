@@ -83,17 +83,16 @@ export class StyleOrchestrator {
         this.styleInjector.removePage();
       }
 
-      // 合集侧栏(自渲染):普通视频 + 合集检测开 + 播放器增强开时生效;
+      // 合集侧栏(自渲染):普通视频 + 播放器增强开时生效(与检测开关解耦);
       // 其余情况(非视频页/关闭)拆除面板。
       const bvid = this.metadataExtractor.getBvid();
       if (
         this.styleService.isVideoPlayerPage() &&
         config.videoPlayerEnhancement?.enabled &&
-        config.collectionDetectionEnabled &&
         bvid
       ) {
         void this.metadataExtractor
-          .ensureCollectionSeason(bvid, config.collectionDetectionEnabled)
+          .ensureCollectionSeason(bvid, true)
           .then((season) => {
             if (season && this.styleService.isVideoPlayerPage()) {
               this.collectionRenderer.render(season, bvid);

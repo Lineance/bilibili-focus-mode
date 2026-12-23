@@ -1,5 +1,4 @@
 import type { UgcCollectionData } from './VideoMetadataExtractor';
-import { logger } from '@core/utils/logger';
 
 /**
  * 合集侧栏自渲染:原生合集面板用 JS 自管滚动高度,CSS 无法让分集列表随
@@ -9,13 +8,22 @@ import { logger } from '@core/utils/logger';
 export class CollectionPanelRenderer {
   private container: HTMLDivElement | null = null;
   private renderedKey: string | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastArgs: { season: UgcCollectionData; currentBvid: string } | null = null;
 
   render(season: UgcCollectionData, currentBvid: string): void {
     const key = `${season.seasonId}:${currentBvid}`;
     if (!this.container) {
       const column = document.querySelector('.right-container-inner');
       if (!column) {
-        logger.debug('CollectionPanelRenderer', 'right column not ready; retry on next navigation');
+        // 挂载点未就绪(如 SPA 首帧):延迟重试而不是放弃
+        this.lastArgs = { season, currentBvid };
+        if (!this.retryTimer) {
+          this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            if (this.lastArgs) this.render(this.lastArgs.season, this.lastArgs.currentBvid);
+          }, 500);
+        }
         return;
       }
       this.container = document.createElement('div');
