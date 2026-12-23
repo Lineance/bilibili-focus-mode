@@ -40,20 +40,47 @@ export interface UgcSeasonInfo {
   title?: string;
   mid?: number;
   cover?: string;
+  sections?: Array<{ episodes?: Array<{ bvid?: string; title?: string }> }>;
+}
+
+export interface UgcCollectionData {
+  seasonId: number;
+  mid: number;
+  title: string;
+  cover: string;
+  episodes: Array<{ bvid: string; title: string }>;
+}
+
+/** ugc_season 命中 → 合集级身份 SID_<sid>_<mid>,标题/封面取合集元数据。 */
+export function ugcCollectionDataFromApi(
+  data: { pic?: string; ugc_season?: UgcSeasonInfo },
+): UgcCollectionData | null {
+  const season = data.ugc_season;
+  if (!season?.id || !season.mid) return null;
+  return {
+    seasonId: season.id,
+    mid: season.mid,
+    title: (season.title || 'Unknown').slice(0, TITLE_MAX_LENGTH),
+    cover: season.cover || data.pic || '',
+    episodes: (season.sections ?? [])
+      .flatMap((section) => section.episodes ?? [])
+      .filter((episode) => !!episode.bvid)
+      .map((episode) => ({ bvid: episode.bvid!, title: episode.title || '' })),
+  };
 }
 
 /** ugc_season 命中 → 合集级身份 SID_<sid>_<mid>,标题/封面取合集元数据。 */
 export function videoCollectionMetadataFromApi(
-  data: { bvid?: string; pic?: string; ugc_season?: UgcSeasonInfo },
+  data: { pic?: string; ugc_season?: UgcSeasonInfo },
   collectionDetectionEnabled: boolean,
 ): VideoMetadata | null {
-  const season = data.ugc_season;
-  if (!collectionDetectionEnabled || !season?.id || !season.mid) return null;
+  const seasonData = ugcCollectionDataFromApi(data);
+  if (!collectionDetectionEnabled || !seasonData) return null;
   return {
-    bvid: `SID_${season.id}_${season.mid}`,
-    title: (season.title || 'Unknown').slice(0, TITLE_MAX_LENGTH),
+    bvid: `SID_${seasonData.seasonId}_${seasonData.mid}`,
+    title: seasonData.title,
     uploader: '合集',
-    coverUrl: season.cover || data.pic || '',
+    coverUrl: seasonData.cover,
     tag: 'ENTERTAINMENT',
     addedAt: Date.now(),
   };
@@ -66,7 +93,21 @@ export class VideoMetadataExtractor {
   }
 
   private collectionCache = new Map<string, VideoMetadata | null>();
+  private collectionSeasonCache = new Map<string, UgcCollectionData | null>();
   private bangumiSeasonCache = new Map<string, VideoMetadata | null>();
+
+  getBvid(): string | null {
+    return window.location.pathname.match(/\/video\/(BV\w{1,50})/)?.[1] ?? null;
+  }
+
+  /** 合集数据(含分集列表);缓存自 resolve 的 view API 结果,未解析过则现解析。 */
+  async ensureCollectionSeason(
+    bvid: string,
+    collectionDetectionEnabled: boolean,
+  ): Promise<UgcCollectionData | null> {
+    await this.resolveVideoCollectionMetadataWithRetry(bvid, collectionDetectionEnabled);
+    return this.collectionSeasonCache.get(bvid) ?? null;
+  }
 
   /**
    * 普通视频合集检测:view API 的 ugc_season 命中时,身份为
@@ -100,6 +141,9 @@ export class VideoMetadataExtractor {
         const data = body?.data;
         // code 0 即最终答案:无合集也立即缓存 null 并返回,不进重试
         if (body?.code === 0) {
+          const seasonData = ugcCollectionDataFromApi(data ?? {});
+          if (seasonData) this.collectionSeasonCache.set(bvid, seasonData);
+          else this.collectionSeasonCache.set(bvid, null);
           const metadata = videoCollectionMetadataFromApi(data ?? {}, collectionDetectionEnabled);
           this.collectionCache.set(bvid, metadata);
           if (metadata) return metadata;

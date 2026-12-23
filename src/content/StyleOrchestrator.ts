@@ -4,9 +4,12 @@ import { PermissionChecker } from './services/PermissionChecker';
 import { VideoMetadataExtractor } from './services/VideoMetadataExtractor';
 import { StyleInjector } from './services/StyleInjector';
 import { MigratedComponentOrchestrator } from './MigratedComponentOrchestrator';
+import { CollectionPanelRenderer } from './services/CollectionPanelRenderer';
 import { logger } from '@core/utils/logger';
 
 export class StyleOrchestrator {
+  private collectionRenderer = new CollectionPanelRenderer();
+
   constructor(
     private styleService: StyleSimplificationService,
     private styleInjector: StyleInjector,
@@ -78,6 +81,29 @@ export class StyleOrchestrator {
         this.styleInjector.injectPage(pageCss.join('\n'));
       } else {
         this.styleInjector.removePage();
+      }
+
+      // 合集侧栏(自渲染):普通视频 + 合集检测开 + 播放器增强开时生效;
+      // 其余情况(非视频页/关闭)拆除面板。
+      const bvid = this.metadataExtractor.getBvid();
+      if (
+        this.styleService.isVideoPlayerPage() &&
+        config.videoPlayerEnhancement?.enabled &&
+        config.collectionDetectionEnabled &&
+        bvid
+      ) {
+        void this.metadataExtractor
+          .ensureCollectionSeason(bvid, config.collectionDetectionEnabled)
+          .then((season) => {
+            if (season && this.styleService.isVideoPlayerPage()) {
+              this.collectionRenderer.render(season, bvid);
+            } else {
+              this.collectionRenderer.remove();
+            }
+          })
+          .catch(() => this.collectionRenderer.remove());
+      } else {
+        this.collectionRenderer.remove();
       }
 
       // Apply migrated components

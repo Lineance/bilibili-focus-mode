@@ -52,8 +52,10 @@ html.bfm-video-page .video-container-v1 .left-container,
 html.bfm-video-page .video-container-v1 .right-container-inner {
   top: 0 !important;
 }
+/* 视频页隐藏:充电/关注按钮、发消息入口、标签行与活动横幅 */
 html.bfm-video-page .upinfo-btn-panel .new-charge-btn,
-html.bfm-video-page .upinfo-btn-panel .follow-btn {
+html.bfm-video-page .upinfo-btn-panel .follow-btn,
+html.bfm-video-page .up-detail a.send-msg {
   display: none !important;
 }
 html.bfm-video-page .video-tag-container,
@@ -188,6 +190,75 @@ body.bfm-search-padded {
   padding: 0 28px !important;
   font-size: 16px !important;
   border-radius: 12px !important;
+}
+
+/* ---- 播放器增强:合集侧栏自渲染(解析 ugc_season,列表随面板高度内部滚动) ---- */
+/* 原生面板的滚动高度由 B 站 JS 自管,无法随播放器延展 → 面板存在时隐藏之 */
+html.bfm-video-page.bfm-player-enhanced .right-container-inner:has(.bfm-coll-panel) .rcmd-tab {
+  display: none !important;
+}
+.bfm-coll-panel {
+  order: 1 !important;
+  height: var(--bfm-player-height, 480px) !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  border-radius: 8px !important;
+  background: var(--bg1, #fff) !important;
+  border: 1px solid var(--line_regular, #e3e5e7) !important;
+}
+.bfm-coll-head {
+  flex: none !important;
+  padding: 10px 12px !important;
+  border-bottom: 1px solid var(--line_regular, #e3e5e7) !important;
+}
+.bfm-coll-title {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: var(--text1, #18191c) !important;
+}
+.bfm-coll-progress {
+  color: var(--text2, #61666d) !important;
+  font-weight: 400 !important;
+  margin-left: 6px !important;
+}
+.bfm-coll-list {
+  flex: 1 !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  padding: 6px !important;
+}
+.bfm-coll-item {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 6px 10px !important;
+  border-radius: 6px !important;
+  color: var(--text1, #18191c) !important;
+  text-decoration: none !important;
+  font-size: 13px !important;
+  line-height: 1.4 !important;
+}
+.bfm-coll-item:hover {
+  background: rgba(0, 161, 214, 0.08) !important;
+}
+.bfm-coll-item--active {
+  background: rgba(0, 161, 214, 0.14) !important;
+  color: #00a1d6 !important;
+  font-weight: 600 !important;
+}
+.bfm-coll-item__num {
+  flex: none !important;
+  width: 26px !important;
+  color: var(--text3, #9499a0) !important;
+  font-variant-numeric: tabular-nums !important;
+}
+.bfm-coll-item__title {
+  flex: 1 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
 }
 
 /* ---- 拦截判决前的预遮挡:判决异步往返期间,原内容不渲染、视频不播放 ----
