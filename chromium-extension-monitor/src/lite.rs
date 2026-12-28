@@ -3,8 +3,11 @@
 //! The native host spawns this binary when the extension connects; the guard
 //! associates the browser through the pipe client's ancestor chain (same rule
 //! as the standard daemon), holds a process handle after the first handshake,
-//! and exits as soon as that handle signals. Losing the heartbeat shows one
-//! Windows notification per incident; nothing is ever closed or terminated.
+//! and exits as soon as the next wake observes that handle signaling. Losing
+//! the heartbeat shows one Windows notification per incident; with `closeOnLoss`
+//! the browser is then closed after a grace period to force the extension back
+//! on. A failed close (denied by security software, for example) is retried
+//! instead of giving up, so the guard never dies silently mid-incident.
 //!
 //! There is no discovery loop, no event log, no fsync and no polling: every
 //! wakeup is driven by a heartbeat, a pipe request, a deadline or the browser
@@ -73,6 +76,7 @@ struct State {
     last_heartbeat: u64,
     incident: bool,
     close_deadline: Option<u64>,
+    close_failed_notified: bool,
     watch: Option<Watch>,
 }
 
@@ -84,6 +88,7 @@ impl State {
             last_heartbeat: 0,
             incident: false,
             close_deadline: None,
+            close_failed_notified: false,
             watch: None,
         }
     }
@@ -184,14 +189,41 @@ fn watch_exited(watch: &Watch) -> bool {
         Watch::Signal(_) => false, // surfaced through WaitForMultipleObjects
         Watch::Poll(handle) => {
             let mut code = 0u32;
-            // SAFETY: valid handle owned by this process.
-            unsafe {
-                GetExitCodeProcess(handle.0, &mut code);
-            }
+            // SAFETY: valid handle owned by this process. A failed query must
+            // not read as an exit (code would stay 0): keep watching and let
+            // the next poll retry.
             // 259 = STILL_ACTIVE
-            code != 259
+            unsafe { GetExitCodeProcess(handle.0, &mut code) != 0 && code != 259 }
         }
     }
+}
+
+/// Validate and apply a hello without ever unwinding `run`: every failure is
+/// returned to the pipe thread as the handshake reply. The clock is read
+/// first so a failure leaves the state completely untouched and the
+/// extension's retry hello reruns the whole sequence.
+fn accept_hello(
+    state: &mut State,
+    instance: InstanceId,
+    session: &str,
+    timeout_ms: u64,
+) -> io::Result<Message> {
+    let now = windows_runtime::active_time()?;
+    if state.instance.as_ref() != Some(&instance) {
+        state.watch = Some(watch_browser(&instance)?);
+    }
+    state.instance = Some(instance);
+    state.session = Some(session.to_owned());
+    state.last_heartbeat = now;
+    state.incident = false;
+    state.close_deadline = None;
+    state.close_failed_notified = false;
+    Ok(Message::new(
+        "ready",
+        json!({"protocolVersion":PROTOCOL_VERSION,"watchdogReady":true,
+               "sessionId":session,
+               "monitor":snapshot(state,timeout_ms,now)}),
+    ))
 }
 
 fn notify_lost(directory: &Path) {
@@ -204,6 +236,20 @@ fn notify_lost(directory: &Path) {
     match notifications::show(directory, &notice) {
         Ok(()) => eprintln!("[LiteGuard] reminder toast submitted to Windows"),
         Err(error) => eprintln!("[LiteGuard] notification failed: {error}"),
+    }
+}
+
+fn notify_close_failed(directory: &Path, error: &io::Error) {
+    eprintln!("[LiteGuard] submitting close-failure toast");
+    let notice = Notice {
+        kind: NoticeKind::Fault,
+        title: "Bilibili 专注守护".into(),
+        body: format!(
+            "强制关闭浏览器被系统拒绝({error})，守护会继续每 30 秒重试。若安装了安全软件，请将守护加入信任或关闭其“浏览器保护”。"
+        ),
+    };
+    if let Err(notify_error) = notifications::show(directory, &notice) {
+        eprintln!("[LiteGuard] notification failed: {notify_error}");
     }
 }
 
@@ -234,10 +280,11 @@ fn serve(
                     write_frame(&mut pipe, &json!({"shown":false}))?;
                 }
                 Some("stop") => {
+                    // 回复先落到管道再置位:置位后 run 可能立刻退出,顺序反了回复会随进程一起丢
+                    let reply = write_frame(&mut pipe, &json!({"stopping":true}));
                     stop.store(true, Ordering::SeqCst);
                     wake.signal();
-                    write_frame(&mut pipe, &json!({"stopping":true}))?;
-                    return Ok(());
+                    return reply;
                 }
                 Some("native") => {
                     if request["origin"]
@@ -358,6 +405,30 @@ pub fn run(directory: &Path) -> io::Result<()> {
     let (sender, receiver) = mpsc::channel::<Event>();
     let wake = Wake::new()?;
 
+    // Toasts are raised on the main thread; the apartment must outlive the loop.
+    let _apartment = notifications::Apartment::new()?;
+
+    let timeout_ms = config.timing.heartbeat_timeout_ms.max(NOTIFY_GRACE_MS);
+    let started_at = windows_runtime::active_time()?;
+    let mut state = State::new();
+    let initial = snapshot(&state, timeout_ms, started_at);
+    // Publish the first snapshot BEFORE the acceptor thread exists: a racing
+    // pre-handshake "status" query then reads real state instead of the null
+    // placeholder, and the first disk write lands before any client connects.
+    *status
+        .lock()
+        .map_err(|_| io::Error::other("status lock poisoned"))? = initial.clone();
+    let mut written = String::new();
+    write_status(directory, &initial, &mut written)?;
+
+    let timer = unsafe { CreateWaitableTimerW(null_mut(), 0, null_mut()) };
+    if timer.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let timer = Handle(timer);
+
+    // All fallible setup is done; the acceptor is spawned last so an early
+    // error above never leaves a live pipe thread behind.
     let accept_config = Arc::new(config.clone());
     let accept_status = status.clone();
     let accept_stop = stop.clone();
@@ -391,35 +462,14 @@ pub fn run(directory: &Path) -> io::Result<()> {
         }
     });
 
-    // Toasts are raised on this thread; the apartment must outlive the loop.
-    let _apartment = notifications::Apartment::new()?;
-
-    let timeout_ms = config.timing.heartbeat_timeout_ms.max(NOTIFY_GRACE_MS);
-    let started_at = windows_runtime::active_time()?;
-    let mut state = State::new();
-    let initial = snapshot(&state, timeout_ms, started_at);
-    // Pipe "status" replies read this shared copy; publish before the loop so a
-    // pre-handshake query never sees the null placeholder.
-    *status
-        .lock()
-        .map_err(|_| io::Error::other("status lock poisoned"))? = initial.clone();
-    let mut written = String::new();
-    write_status(directory, &initial, &mut written)?;
-
-    let timer = unsafe { CreateWaitableTimerW(null_mut(), 0, null_mut()) };
-    if timer.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    let timer = Handle(timer);
-
     loop {
         let now = windows_runtime::active_time()?;
         let mut deadline = if state.instance.is_some() {
             if state.incident {
-                // 失联已提醒:下一个事件就是强制关闭,过期的心跳 deadline 不再参与
-                state
-                    .close_deadline
-                    .unwrap_or_else(|| now.saturating_add(CLOSE_DELAY_MS))
+                // 失联已提醒:下一个事件就是强制关闭,过期的心跳 deadline 不再参与。
+                // 无 closeOnLoss 时没有关闭期限:等重连(事件唤醒)或浏览器退出
+                // (SYNCHRONIZE 句柄唤醒),只有轮询型句柄才需要定时自查;u64::MAX 表示无期限。
+                state.close_deadline.unwrap_or(u64::MAX)
             } else {
                 state.last_heartbeat.saturating_add(timeout_ms)
             }
@@ -433,16 +483,34 @@ pub fn run(directory: &Path) -> io::Result<()> {
         if polling {
             deadline = deadline.min(now.saturating_add(POLL_MS));
         }
-        // 到期时间已过时 due=0 立即唤醒:取消计时器会让过期排程陷入无限等待
+        // 到期时间已过时 due=0 立即唤醒:取消计时器会让过期排程陷入无限等待。
+        // 相对值上限 24h:再大会在内核换算绝对时间时逼近 i64 溢出;现有路径最长 10min
         let due = if deadline > now {
-            -((deadline - now).min(i64::MAX as u64 / 10_000) as i64) * 10_000
+            -((deadline - now).min(24 * 60 * 60 * 1000) as i64) * 10_000
         } else {
             0
         };
-        unsafe { SetWaitableTimer(timer.0, &due, 0, None, null_mut(), 0) };
+        // 计时器排程失败(句柄有效时几乎不可能)退化为 1s 切片等待,
+        // 保证心跳超时检测不会静默挂死
+        let timer_armed = unsafe { SetWaitableTimer(timer.0, &due, 0, None, null_mut(), 0) };
 
-        let wait: [HANDLE; 2] = [wake.0, timer.0];
-        unsafe { WaitForMultipleObjects(2, wait.as_ptr(), 0, INFINITE) };
+        // SYNCHRONIZE 句柄进等待集:浏览器退出立即唤醒,不再等下一次心跳或 deadline
+        let mut wait: [HANDLE; 3] = [wake.0, timer.0, null_mut()];
+        let watch_count = match state.watch.as_ref() {
+            Some(Watch::Signal(handle)) => {
+                wait[2] = handle.0;
+                3
+            }
+            _ => 2,
+        };
+        unsafe {
+            WaitForMultipleObjects(
+                watch_count,
+                wait.as_ptr(),
+                0,
+                if timer_armed != 0 { INFINITE } else { 1000 },
+            )
+        };
 
         while let Ok(event) = receiver.try_recv() {
             match event {
@@ -451,24 +519,13 @@ pub fn run(directory: &Path) -> io::Result<()> {
                     session,
                     reply,
                 } => {
+                    // 失败(如 association 与 OpenProcess 之间浏览器退出)只拒绝这次
+                    // 握手并把原因回给管道线程,绝不把错误抛出 run:那会跳过收尾,
+                    // 留下“运行中”的终态快照,还会杀掉整个守护
                     let outcome = if stop.load(Ordering::SeqCst) {
                         Err(io::Error::other("lite guard is stopping"))
                     } else {
-                        if state.instance.as_ref() != Some(&instance) {
-                            state.watch =
-                                Some(watch_browser(&instance).map_err(io::Error::other)?);
-                        }
-                        state.instance = Some(instance);
-                        state.session = Some(session.clone());
-                        state.last_heartbeat = windows_runtime::active_time()?;
-                        state.incident = false;
-                        state.close_deadline = None;
-                        Ok(Message::new(
-                            "ready",
-                            json!({"protocolVersion":PROTOCOL_VERSION,"watchdogReady":true,
-                                   "sessionId":session,
-                                   "monitor":snapshot(&state,timeout_ms,state.last_heartbeat)}),
-                        ))
+                        accept_hello(&mut state, instance, &session, timeout_ms)
                     };
                     let _ = reply.send(outcome);
                 }
@@ -477,14 +534,22 @@ pub fn run(directory: &Path) -> io::Result<()> {
                     sequence,
                     reply,
                 } => {
-                    if state.session.as_deref() == Some(session.as_str()) {
-                        state.last_heartbeat = windows_runtime::active_time()?;
-                        state.incident = false;
-                        state.close_deadline = None;
-                    }
-                    let payload = json!({"sessionId":session,"sequence":sequence,
-                                          "monitor":snapshot(&state,timeout_ms,windows_runtime::active_time()?)});
-                    let _ = reply.send(Ok(Message::new("pong", payload)));
+                    // 失败同样只回给管道线程:时钟失败时本次心跳视为未收到,
+                    // 扩展会因收不到 pong 重连,守护全程存活
+                    let outcome = windows_runtime::active_time().map(|now| {
+                        if state.session.as_deref() == Some(session.as_str()) {
+                            state.last_heartbeat = now;
+                            state.incident = false;
+                            state.close_deadline = None;
+                            state.close_failed_notified = false;
+                        }
+                        Message::new(
+                            "pong",
+                            json!({"sessionId":session,"sequence":sequence,
+                                   "monitor":snapshot(&state,timeout_ms,now)}),
+                        )
+                    });
+                    let _ = reply.send(outcome);
                 }
                 Event::Disconnected { session } => {
                     if state.session.as_deref() == Some(session.as_str()) {
@@ -523,17 +588,33 @@ pub fn run(directory: &Path) -> io::Result<()> {
                 }
             }
         }
-        // 提醒宽限到期仍未恢复:关闭浏览器强制重新启用扩展,守护随浏览器退出
+        // 提醒宽限到期仍未恢复:关闭浏览器强制重新启用扩展。成功后不直接退出:
+        // 被终止的浏览器会在下一轮唤醒触发句柄信号,走统一 break 收尾(写终态)。
+        // 失败(常见于安全软件拦截终止浏览器)时不能放弃:重新排程重试,期间扩展
+        // 重连仍会取消关闭;每次事故只弹一次失败提醒,避免 30s 一条的 toast 轰炸。
         if let Some(cd) = state.close_deadline {
             if now >= cd {
                 match state.instance.clone() {
-                    Some(instance) => match crate::windows_runtime::terminate(&instance, &config.target) {
-                        Ok(pids) => eprintln!("[LiteGuard] browser closed to force re-enable: {pids:?}"),
-                        Err(error) => eprintln!("[LiteGuard] browser close failed: {error}"),
-                    },
+                    Some(instance) => {
+                        match crate::windows_runtime::terminate(&instance, &config.target) {
+                            Ok(pids) => eprintln!(
+                                "[LiteGuard] browser closed to force re-enable: {pids:?}"
+                            ),
+                            Err(error) => {
+                                eprintln!(
+                                    "[LiteGuard] browser close failed, retry in {CLOSE_DELAY_MS}ms: {error}"
+                                );
+                                if !state.close_failed_notified {
+                                    state.close_failed_notified = true;
+                                    notify_close_failed(directory, &error);
+                                }
+                                state.close_deadline =
+                                    Some(now.saturating_add(CLOSE_DELAY_MS));
+                            }
+                        }
+                    }
                     None => eprintln!("[LiteGuard] no browser instance to close"),
                 }
-                std::process::exit(0);
             }
         }
         let current = snapshot(&state, timeout_ms, now);
