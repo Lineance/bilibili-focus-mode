@@ -26,15 +26,11 @@ fn default_browser() -> String {
 /// registered browser process; it is spawned by the native host on demand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum WatchdogMode {
+    #[default]
     Standard,
     Lite,
-}
-
-impl Default for WatchdogMode {
-    fn default() -> Self {
-        Self::Standard
-    }
 }
 
 fn default_close_on_loss() -> bool {

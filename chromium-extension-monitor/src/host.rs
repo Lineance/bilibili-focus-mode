@@ -105,7 +105,7 @@ pub fn run(directory: &Path, args: &[String]) -> io::Result<()> {
     }
     // 连接守护(必要时拉起)。10s 仍不可用:保护开启 → fail-closed 关闭登记
     // 的浏览器;保护关闭 → 维持旧行为直接退出。
-    let mut pipe = {
+    let pipe = {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             match open_guard_pipe(directory) {
