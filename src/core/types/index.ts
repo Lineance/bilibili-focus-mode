@@ -11,6 +11,8 @@ export type VideoTag = 'LEARNING' | 'ENTERTAINMENT' | 'MUSIC';
 
 export interface VideoMetadata {
   bvid: string;
+  /** 合集级身份（SID_）时保留的原始单集 BV，管理页链接用它直达视频而非合集页 */
+  videoBvid?: string;
   title: string;
   uploader: string;
   coverUrl: string;

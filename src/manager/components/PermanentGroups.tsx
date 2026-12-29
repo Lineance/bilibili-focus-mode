@@ -141,6 +141,7 @@ export function PermanentGroups({ groups }: { groups: readonly PermanentGroup[] 
                       <VideoRow
                         key={item.bvid}
                         bvid={item.bvid}
+                        linkBvid={item.videoBvid}
                         title={item.title}
                         uploader={item.uploader}
                         coverUrl={item.coverUrl}

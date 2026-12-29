@@ -6,6 +6,8 @@ import { VideoCover } from './VideoCover';
 
 interface VideoRowProps {
   bvid: string;
+  /** 链接用的 BV:合集级身份（SID_）时传原始单集 BV,点击直达视频而非合集页 */
+  linkBvid?: string;
   title: string;
   uploader?: string;
   coverUrl?: string;
@@ -19,6 +21,7 @@ interface VideoRowProps {
 
 export const VideoRow = React.memo(function VideoRow({
   bvid,
+  linkBvid,
   title,
   uploader,
   coverUrl = '',
@@ -29,7 +32,7 @@ export const VideoRow = React.memo(function VideoRow({
   actions,
   footer,
 }: VideoRowProps): React.JSX.Element {
-  const videoUrl = getVideoUrl(bvid);
+  const videoUrl = getVideoUrl(linkBvid ?? bvid);
 
   return (
     <div className={`fm-row ${selected ? 'fm-row--selected' : ''}`}>

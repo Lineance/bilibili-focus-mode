@@ -9,10 +9,10 @@ export interface BangumiSeasonInfo {
   episodes?: Array<{ id?: number; title?: string; cover?: string }>;
 }
 
-/** 季级身份:番剧一律 SS_<season_id>(加入永久 = 整季放行,无感化)。 */
+/** 季级身份:番剧一律 SS_<season_id>(加入永久 = 整季放行,无感化);
+ *  单集 epId 不参与身份,季页本身可播。 */
 export function bangumiMetadataFromSeason(
   season: BangumiSeasonInfo,
-  _epId: string | null,
 ): VideoMetadata | null {
   if (!season.season_id) return null;
   const bvid = `SS_${season.season_id}`;
@@ -69,15 +69,17 @@ export function ugcCollectionDataFromApi(
   };
 }
 
-/** ugc_season 命中 → 合集级身份 SID_<sid>_<mid>,标题/封面取合集元数据。 */
+/** ugc_season 命中 → 合集级身份 SID_<sid>_<mid>,标题/封面取合集元数据;
+ *  videoBvid 保留触发检测的单集 BV,供管理页跳转直达视频而非合集页。 */
 export function videoCollectionMetadataFromApi(
-  data: { pic?: string; ugc_season?: UgcSeasonInfo },
+  data: { bvid?: string; pic?: string; ugc_season?: UgcSeasonInfo },
   collectionDetectionEnabled: boolean,
 ): VideoMetadata | null {
   const seasonData = ugcCollectionDataFromApi(data);
   if (!collectionDetectionEnabled || !seasonData) return null;
   return {
     bvid: `SID_${seasonData.seasonId}_${seasonData.mid}`,
+    videoBvid: data.bvid,
     title: seasonData.title,
     uploader: '合集',
     coverUrl: seasonData.cover,
@@ -247,7 +249,7 @@ export class VideoMetadataExtractor {
         const body = (await response.json()) as { code?: number; result?: BangumiSeasonInfo };
         const result = body?.result;
         if (body?.code === 0 && result?.season_id) {
-          const metadata = bangumiMetadataFromSeason(result, epMatch?.[1] ?? null);
+          const metadata = bangumiMetadataFromSeason(result);
           this.bangumiSeasonCache.set(cacheKey, metadata);
           return metadata;
         }

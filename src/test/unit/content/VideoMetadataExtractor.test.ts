@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   VideoMetadataExtractor,
   bangumiMetadataFromSeason,
+  videoCollectionMetadataFromApi,
 } from '@content/services/VideoMetadataExtractor';
 
 function setLocation(pathname: string, title = ''): void {
@@ -11,6 +12,37 @@ function setLocation(pathname: string, title = ''): void {
   });
   document.title = title;
 }
+
+describe('videoCollectionMetadataFromApi', () => {
+  const seasonData = {
+    bvid: 'BV1xx411c7mD',
+    pic: 'http://i0.hdslb.com/bfs/archive/cover.jpg',
+    ugc_season: {
+      id: 12345,
+      mid: 6789,
+      title: '测试合集',
+      cover: 'http://i0.hdslb.com/bfs/archive/season.jpg',
+      sections: [{ episodes: [{ bvid: 'BV1xx411c7mD', title: '第1P' }] }],
+    },
+  };
+
+  it('should use collection identity while keeping the triggering video bvid', () => {
+    const metadata = videoCollectionMetadataFromApi(seasonData, true);
+    expect(metadata).not.toBeNull();
+    expect(metadata!.bvid).toBe('SID_12345_6789');
+    expect(metadata!.videoBvid).toBe('BV1xx411c7mD');
+    expect(metadata!.title).toBe('测试合集');
+  });
+
+  it('should omit videoBvid when the view api has no canonical bvid', () => {
+    const metadata = videoCollectionMetadataFromApi({ ...seasonData, bvid: undefined }, true);
+    expect(metadata!.videoBvid).toBeUndefined();
+  });
+
+  it('should return null when collection detection is off', () => {
+    expect(videoCollectionMetadataFromApi(seasonData, false)).toBeNull();
+  });
+});
 
 describe('VideoMetadataExtractor.extractVideoMetadata', () => {
   let extractor: VideoMetadataExtractor;
@@ -91,22 +123,22 @@ describe('bangumi collection detection', () => {
   };
 
   it('should always use the season identity (seamless approval)', () => {
-    const metadata = bangumiMetadataFromSeason(season, '96644');
+    const metadata = bangumiMetadataFromSeason(season);
     expect(metadata!.bvid).toBe('SS_5523');
     expect(metadata!.title).toBe('3月的狮子');
 
     // 番剧身份与检测开关无关:恒为整季
-    const metadataOff = bangumiMetadataFromSeason(season, '96644');
+    const metadataOff = bangumiMetadataFromSeason(season);
     expect(metadataOff!.bvid).toBe('SS_5523');
   });
 
   it('should fall back to the season identity without an episode id', () => {
-    const metadata = bangumiMetadataFromSeason(season, null);
+    const metadata = bangumiMetadataFromSeason(season);
     expect(metadata!.bvid).toBe('SS_5523');
   });
 
   it('should return null without a season id', () => {
-    expect(bangumiMetadataFromSeason({}, '96644')).toBeNull();
+    expect(bangumiMetadataFromSeason({})).toBeNull();
   });
 
   it('should clean the bangumi document title fallback', () => {
